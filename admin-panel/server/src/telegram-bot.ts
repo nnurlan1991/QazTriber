@@ -78,12 +78,74 @@ function pendingText(u: UserDoc): string {
   ].join("\n");
 }
 
+const alertCooldowns = new Map<string, number>();
+const ALERT_COOLDOWN_MS = 2 * 60 * 1000; // 2 minutes cooldown per error type
+
+export async function notifyAdminAlert(title: string, details: string): Promise<void> {
+  const key = `${title}:${details.slice(0, 40)}`;
+  const now = Date.now();
+  const last = alertCooldowns.get(key) ?? 0;
+  if (now - last < ALERT_COOLDOWN_MS) {
+    return;
+  }
+  alertCooldowns.set(key, now);
+
+  if (!bot || !config.telegram.adminChatId) return;
+  try {
+    const text = [
+      "⚠️ <b>Внимание: системная ошибка</b>",
+      "",
+      `<b>${escapeHtmlTelegram(title)}</b>`,
+      `<pre>${escapeHtmlTelegram(details.slice(0, 1000))}</pre>`,
+      `<i>Время: ${new Date().toLocaleString("ru-RU", { timeZone: "Asia/Almaty" })}</i>`,
+    ].join("\n");
+    await bot.sendMessage(config.telegram.adminChatId, text, {
+      parse_mode: "HTML",
+      disable_web_page_preview: true,
+    });
+  } catch (err) {
+    console.error("[telegram] Failed to send alert message to admin:", (err as Error).message);
+  }
+}
+
 export function startBot(): void {
   if (started) return;
   started = true;
 
   bot = new TelegramBot(config.telegram.botToken, { polling: true });
   const adminChatId = config.telegram.adminChatId;
+
+  // ---------- Polling error & resilience handlers ----------
+
+  bot.on("polling_error", async (err: any) => {
+    const msg = err?.message || String(err);
+    console.error("[telegram] polling error:", msg);
+    notifyAdminAlert("Telegram Polling Error", msg);
+
+    if (!bot.isPolling()) {
+      console.warn("[telegram] polling stopped! Restarting polling...");
+      try {
+        await bot.startPolling();
+        console.log("[telegram] polling restarted successfully");
+      } catch (restartErr: any) {
+        console.error("[telegram] failed to restart polling:", restartErr?.message);
+      }
+    }
+  });
+
+  // Watchdog: ensures bot polling remains active 24/7 (checks every 5 minutes)
+  setInterval(async () => {
+    if (started && bot && !bot.isPolling()) {
+      console.warn("[telegram] Watchdog: bot is NOT polling! Restarting...");
+      try {
+        await bot.startPolling();
+        console.log("[telegram] Watchdog: polling restarted successfully");
+        notifyAdminAlert("Telegram Watchdog", "Поллинг бота был неактивен и был автоматически перезапущен.");
+      } catch (e: any) {
+        console.error("[telegram] Watchdog restart failed:", e?.message);
+      }
+    }
+  }, 5 * 60 * 1000);
 
   // ---------- Commands ----------
 
@@ -171,13 +233,17 @@ export function startBot(): void {
       return;
     }
 
+    console.log(`[telegram] callback query: ${data} from user ${q.from.id}`);
     try {
       if (action === "app") await handleApproveViaBot(uid, q);
       else if (action === "rej") await handleRejectViaBot(uid, q);
       else if (action === "rev") await handleRevokeViaBot(uid, q);
       else bot.answerCallbackQuery(q.id, { text: "Неизвестное действие" }).catch(() => {});
     } catch (e) {
-      bot.answerCallbackQuery(q.id, { text: `Ошибка: ${(e as Error).message}` }).catch(() => {});
+      const errorMsg = (e as Error).message;
+      console.error(`[telegram] action ${action} failed:`, errorMsg);
+      notifyAdminAlert(`Ошибка действия ${action}`, errorMsg);
+      bot.answerCallbackQuery(q.id, { text: `Ошибка: ${errorMsg}` }).catch(() => {});
     }
   });
 
@@ -237,6 +303,7 @@ function setupSnapshotSync(): void {
       },
       (err: Error) => {
         console.error("[telegram] pending listener error:", err.message);
+        notifyAdminAlert("Firestore Pending Listener", err.message);
         // SDK auto-retries; no manual reconnect needed
       },
     );
@@ -260,6 +327,7 @@ function setupSnapshotSync(): void {
       },
       (err: Error) => {
         console.error("[telegram] approved listener error:", err.message);
+        notifyAdminAlert("Firestore Approved Listener", err.message);
       },
     );
 
@@ -342,31 +410,46 @@ async function editToRejected(u: UserDoc): Promise<void> {
 
 async function handleApproveViaBot(uid: string, q: TelegramBot.CallbackQuery): Promise<void> {
   try {
+    console.log(`[telegram] approving user ${uid} by ${q.from.id}...`);
     await approveUser(uid, "telegram");
     bot.answerCallbackQuery(q.id, { text: "✅ Одобрен" }).catch(() => {});
+    console.log(`[telegram] user ${uid} approved successfully`);
     // onSnapshot will edit the message; no need to do it here.
   } catch (e) {
-    bot.answerCallbackQuery(q.id, { text: (e as Error).message }).catch(() => {});
+    const errorMsg = (e as Error).message;
+    console.error(`[telegram] approveUser(${uid}) error:`, errorMsg);
+    notifyAdminAlert("Ошибка одобрения", `UID: ${uid}\n${errorMsg}`);
+    bot.answerCallbackQuery(q.id, { text: errorMsg }).catch(() => {});
   }
 }
 
 async function handleRevokeViaBot(uid: string, q: TelegramBot.CallbackQuery): Promise<void> {
   try {
+    console.log(`[telegram] revoking user ${uid} by ${q.from.id}...`);
     await revokeUser(uid);
     bot.answerCallbackQuery(q.id, { text: "↩️ Доступ отозван" }).catch(() => {});
+    console.log(`[telegram] user ${uid} revoked successfully`);
     // onSnapshot pending listener will re-render the message with buttons.
   } catch (e) {
-    bot.answerCallbackQuery(q.id, { text: (e as Error).message }).catch(() => {});
+    const errorMsg = (e as Error).message;
+    console.error(`[telegram] revokeUser(${uid}) error:`, errorMsg);
+    notifyAdminAlert("Ошибка отзыва доступа", `UID: ${uid}\n${errorMsg}`);
+    bot.answerCallbackQuery(q.id, { text: errorMsg }).catch(() => {});
   }
 }
 
 async function handleRejectViaBot(uid: string, q: TelegramBot.CallbackQuery): Promise<void> {
-  const u = await getUser(uid);
-  if (u) await editToRejected(u);
   try {
+    console.log(`[telegram] rejecting user ${uid} by ${q.from.id}...`);
+    const u = await getUser(uid);
+    if (u) await editToRejected(u);
     await deleteUser(uid);
     bot.answerCallbackQuery(q.id, { text: "❌ Удалён" }).catch(() => {});
+    console.log(`[telegram] user ${uid} deleted successfully`);
   } catch (e) {
-    bot.answerCallbackQuery(q.id, { text: (e as Error).message }).catch(() => {});
+    const errorMsg = (e as Error).message;
+    console.error(`[telegram] rejectUser(${uid}) error:`, errorMsg);
+    notifyAdminAlert("Ошибка отклонения", `UID: ${uid}\n${errorMsg}`);
+    bot.answerCallbackQuery(q.id, { text: errorMsg }).catch(() => {});
   }
 }

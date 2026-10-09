@@ -19,7 +19,7 @@ import { fileURLToPath } from "node:url";
 import { config } from "./config.js";
 import { initFirebase } from "./firebase.js";
 import { verifyCookie, COOKIE_NAME } from "./auth.js";
-import { startBot } from "./telegram-bot.js";
+import { startBot, notifyAdminAlert } from "./telegram-bot.js";
 import { usersRouter } from "./routes/users.js";
 import { statsRouter } from "./routes/stats.js";
 import { authRouter } from "./routes/auth.js";
@@ -68,9 +68,11 @@ app.set("trust proxy", 1);
 // (Telegram bot listeners and Firestore onSnapshot can throw asynchronously.)
 process.on("unhandledRejection", (reason) => {
   console.error("[server] unhandledRejection:", reason);
+  notifyAdminAlert("Unhandled Rejection", String(reason));
 });
 process.on("uncaughtException", (err) => {
   console.error("[server] uncaughtException:", err);
+  notifyAdminAlert("Uncaught Exception", err?.stack || err?.message || String(err));
 });
 
 // --- Admin auth middleware: attach req.adminSession from cookie ---
