@@ -15,7 +15,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-14
+          - os: macos-latest
             artifact_name: QazTriber-macos-arm64
           - os: windows-latest
             artifact_name: QazTriber-windows
@@ -87,13 +87,13 @@ jobs:
       # Без Apple Developer ID Gatekeeper всё равно покажет диалог, но
       # пользователь сможет обойти: Right-click → Open → "Open anyway".
       - name: Ad-hoc sign macOS app
-        if: matrix.os == 'macos-14'
+        if: matrix.os == 'macos-latest'
         run: |
           codesign --force --deep --sign - src-tauri/target/release/bundle/macos/*.app
 
       # macOS: upload .app and .dmg separately (upload-artifact does NOT support bash brace expansion)
       - name: Upload macOS .app
-        if: matrix.os == 'macos-14'
+        if: matrix.os == 'macos-latest'
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.artifact_name }}-app
@@ -101,7 +101,7 @@ jobs:
           if-no-files-found: error
 
       - name: Upload macOS .dmg
-        if: matrix.os == 'macos-14'
+        if: matrix.os == 'macos-latest'
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.artifact_name }}-dmg
@@ -121,7 +121,7 @@ jobs:
       # can use stable URLs (releases/latest/download/QazTriber_aarch64.dmg).
       # Mirrors the mobile repo convention (QazTriber.apk without version).
       - name: Rename macOS release asset
-        if: matrix.os == 'macos-14' && startsWith(github.ref, 'refs/tags/v')
+        if: matrix.os == 'macos-latest' && startsWith(github.ref, 'refs/tags/v')
         run: |
           mkdir -p release-assets
           cp src-tauri/target/release/bundle/dmg/*.dmg release-assets/QazTriber_aarch64.dmg
