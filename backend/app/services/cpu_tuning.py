@@ -120,8 +120,8 @@ def batch_size(model_id: str) -> int | None:
         if threads >= 4:
             return 6
         return 4
-    if model_id == "600m":
-        # 600M activations are memory-heavy: keep 4 on quad-core+, drop to 2
+    if model_id == "v2":
+        # 776M activations are memory-heavy: keep 4 on quad-core+, drop to 2
         # on ancient dual-core machines to avoid swapping.
         return 4 if recommended_threads() >= 4 else 2
     return None

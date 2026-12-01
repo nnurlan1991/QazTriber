@@ -168,14 +168,14 @@ def test_metadata_json_persisted_on_create(tmp_path: Path) -> None:
     jobs_dir = tmp_path / "jobs"
     jobs_dir.mkdir(parents=True)
     manager = JobManager(jobs_dir, FakeGigaAM())  # type: ignore[arg-type]
-    job = manager.create("600m", "russian", "recording.mp3", 0.0, 60.0)
+    job = manager.create("v2", "russian", "recording.mp3", 0.0, 60.0)
 
     metadata_path = job.directory / "metadata.json"
     assert metadata_path.is_file(), "metadata.json должен быть создан"
 
     metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
     assert metadata["id"] == job.id
-    assert metadata["model"] == "600m"
+    assert metadata["model"] == "v2"
     assert metadata["expected_language"] == "russian"
     assert metadata["filename"] == "recording.mp3"
     assert metadata["start_seconds"] == 0.0

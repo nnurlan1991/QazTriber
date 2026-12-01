@@ -43,6 +43,6 @@ def test_batch_presets_scale_with_cores(monkeypatch: pytest.MonkeyPatch) -> None
     assert cpu_tuning.batch_size("220m") == 8
     monkeypatch.setattr(cpu_tuning, "_physical_cores", lambda: 2)
     assert cpu_tuning.batch_size("220m") == 4
-    assert cpu_tuning.batch_size("600m") == 2
+    assert cpu_tuning.batch_size("v2") == 2
     monkeypatch.setenv("QAZTRIBER_BATCH_220M", "5")
     assert cpu_tuning.batch_size("220m") == 5

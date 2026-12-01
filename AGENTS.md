@@ -20,7 +20,7 @@
 
 - **Frontend:** Tauri 2.x + React 18 + TypeScript + Vite. Дизайн-система obsidian+gold в `frontend/src/styles.css`
 - **Backend (sidecar):** Python 3.11, FastAPI, Uvicorn, PyInstaller (`--onedir`) → `src-tauri/binaries/qaztriber-backend/`. venv: `backend/.venv/bin/python`
-- **ИИ модель:** PyTorch (не ONNX, не CoreML/ANE). GigaAM CTC: 220M (~880 МБ, быстрая) + 600M (~2.3 ГБ, точная) + **v2 / multilingual_v2_rnnt 776M (~1.6 ГБ: пунктуация, регистр, пословные таймкоды, VAD и 21 язык встроены; dual-head RNN-T e2e/raw; для v2 punct-restore пропускается)**. Скачиваются при первом запуске. Инференс: MPS на Apple Silicon, CPU на Intel/Windows
+- **ИИ модель:** PyTorch (не ONNX, не CoreML/ANE). GigaAM CTC: 220M (~880 МБ, быстрая, сырой текст без пунктуации) + **v2 / multilingual_v2_rnnt 776M (~1.6 ГБ, точная: встроенные пунктуация/регистр/пословные таймкоды/VAD, 21 язык, dual-head RNN-T e2e/raw)**. Модель 600M и внешний punct-restore (XLM-R) удалены в v1.5.1. Скачиваются при первом запуске. Инференс: MPS на Apple Silicon, CPU на Intel/Windows. Модель остаётся тёплой 10 мин после задачи (idle-unload в `gigaam.py`)
 
 ## Build Pipeline
 
@@ -62,12 +62,9 @@ npm run tauri build
 - **Dev-режим:** `backend/.venv/bin/python -m backend.app.cli transcribe file.mp3` (из корня репо). Файлы: `backend/app/cli.py`, `packaging/launcher.py`, smoke: `backend/scripts/cli_smoke_test.py`.
 
 
-## Punct-restore (v1.3.7+) — восстановление пунктуации и регистра
+## Punct-restore — УДАЛЁН (v1.5.1)
 
-- **Модель:** XLM-RoBERTa с двумя головами (punct + case), локальная директория из `settings.punct_model_dir` (складывается из `punct_case_model_v2_final/`). Поддержка int8 (загрузка вручную, минуя `from_pretrained`).
-- **Файлы:** `backend/app/services/punct_restore.py` (сервис), `quantize_punct.py` (int8-квантование).
-- **Память:** модель выгружается сразу после транскрипции (как GigaAM, v1.3.7).
-- **Импорт сессий работает без сети** (v1.4.1 — убрана зависимость от HF-загрузки при импорте).
+Внешняя punct-модель (XLM-RoBERTa) и модель 600M убраны из цепочки: у v2 пунктуация/регистр встроены (e2e-голова), 220m — быстрые черновики без пунктуации. Файлы `punct_restore.py`/`quantize_punct.py` удалены, `settings.punct_model_dir` больше не существует.
 
 ## Versioning (ВАЖНО для релизов)
 
@@ -151,11 +148,9 @@ backend/app/
   api/transcriptions.py     /transcribe, /system, /sessions, /logs
   api/dictation.py          POST /api/dictate, /api/dictate/warmup, /api/dictate/unload (синхронная диктовка, без job)
   cli.py                    CLI: transcribe file.mp3 → текст в stdout (см. docs/CLI.md)
-  services/gigaam.py        wrapper ИИ модели, MODEL_DOWNLOAD_BASE, device() → mps|cpu
-  services/punct_restore.py punct+case модель (XLM-RoBERTa), int8, unload после транскрипции
-  services/quantize_punct.py int8-квантование punct-модели
+  services/gigaam.py        wrapper ИИ модели, MODEL_DOWNLOAD_BASE, device() → mps|cpu, idle-unload
   schemas.py                Pydantic schemas
-  config.py                 settings, punct_model_dir
+  config.py                 settings
 
 src-tauri/src/dictation.rs   диктовка push-to-talk (хоткей+захват+вставка, см. docs/DICTATION.md)
 packaging/build_release.py   PyInstaller + strip_sidecar()
@@ -174,6 +169,6 @@ docs/AUTH_SKILLS.md           гайд по auth-архитектуре
 - **Windows CI:** env `PYTHONUTF8=1` обязателен — иначе `UnicodeEncodeError` на кириллице
 - **Windows Rust:** `cpal` и `GlobalHotKeyManager` — `!Send`; не таскать через потоки, всё регистрировать в main thread (плагин global-shortcut)
 - **DMG локально:** `bundle_dmg.sh` падает на macOS, но `.app` собирается. CI собирает `.dmg` успешно
-- **ИИ модель:** PyTorch (не ONNX, не CoreML). `device()` в `gigaam.py` определяет `mps` или `cpu`. 220M ~3x realtime на MPS, 600M ~1x realtime
+- **ИИ модель:** PyTorch (не ONNX, не CoreML). `device()` в `gigaam.py` определяет `mps` или `cpu`. 220M ~3x realtime на MPS, v2 ~20x realtime на MPS
 - **`.swarm/` и `.opencode/`** в `.gitignore` — не коммитить
 - **Языки интерфейса:** RU, KZ. **Языки распознавания:** kazakh, russian, mixed

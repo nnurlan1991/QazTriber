@@ -27,7 +27,6 @@ from .services.cpu_tuning import configure_windows_cpu
 configure_windows_cpu()
 
 from .services.gigaam import GigaAMService, MODELS  # noqa: E402
-from .services.punct_restore import PunctRestoreService  # noqa: E402
 
 MIN_DURATION_SECONDS = 0.25
 
@@ -78,19 +77,11 @@ def _transcribe_files(args: argparse.Namespace) -> int:
                 return 2
             gigaam.ensure_download(args.model, _report)
 
-        punct: PunctRestoreService | None = None
+        # Пунктуация: у v2 встроена (e2e-голова); --no-punct отдаёт сырую голову raw.
+        # У 220m внешнего punct-restore больше нет — быстрый сырой текст.
         head: str | None = None
         if args.model == "v2":
-            # Пунктуация и регистр встроены (e2e-голова); --no-punct отдаёт сырую голову raw.
             head = "raw" if args.no_punct else "e2e"
-        elif not args.no_punct:
-            punct = PunctRestoreService(settings.punct_model_dir)
-            if not punct.is_available:
-                _warn(
-                    f"punct-модель не найдена в {settings.punct_model_dir} — "
-                    "текст будет без восстановленной пунктуации."
-                )
-                punct = None
 
         results: list[dict[str, object]] = []
         try:
@@ -107,11 +98,6 @@ def _transcribe_files(args: argparse.Namespace) -> int:
                             args.model, normalized, work / "chunks", _report, lambda: False,
                             language=args.language, head=head,
                         )
-                        if punct is not None:
-                            try:
-                                text = punct.restore(text)
-                            except Exception as error:  # как jobs-воркер: падение punct не валим результат
-                                _warn(f"punct-restore failed, отдаю сырой текст: {error}")
                     results.append(
                         {
                             "file": label,
@@ -120,16 +106,8 @@ def _transcribe_files(args: argparse.Namespace) -> int:
                         }
                     )
         finally:
-            # Выгрузка сразу после транскрипции — как jobs-воркер.
-            try:
-                gigaam.unload()
-            except Exception:
-                pass
-            if punct is not None:
-                try:
-                    punct.unload()
-                except Exception:
-                    pass
+            # Процесс CLI завершается — память освободит ОС; idle-таймер — daemon и не мешает.
+            pass
 
         if args.json:
             payload: object = results[0] if len(results) == 1 else results
@@ -162,7 +140,7 @@ def main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="command", required=True)
     p = sub.add_parser("transcribe", help="Расшифровать аудиофайл (wav/mp3/m4a/flac/ogg/webm или `-` для stdin).")
     p.add_argument("files", nargs="+", help="Аудиофайл(ы); `-` читает WAV из stdin.")
-    p.add_argument("--model", choices=sorted(MODELS), default="220m", help="220M — быстрая, 600M — точная, v2 — точная с встроенной пунктуацией и 21 языком.")
+    p.add_argument("--model", choices=sorted(MODELS), default="220m", help="220M — быстрая (сырой текст), v2 — точная со встроенной пунктуацией и 21 языком.")
     p.add_argument("--language", default=None, help="Язык распознавания (для v2): auto, ru, kk, ky, uz... или kazakh/russian/mixed.")
     p.add_argument("--no-punct", action="store_true", help="Не восстанавливать пунктуацию (для v2 — сырая голова raw).")
     p.add_argument("--json", action="store_true", help="JSON в stdout вместо простого текста.")

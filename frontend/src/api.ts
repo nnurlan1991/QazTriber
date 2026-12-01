@@ -9,7 +9,7 @@ export type LogEntry = {
   message: string;
 };
 
-export type ModelId = "220m" | "600m" | "v2";
+export type ModelId = "220m" | "v2";
 
 export type WordTimestamp = { text: string; start: number; end: number };
 export type TranscriptionSegment = {
@@ -67,7 +67,6 @@ export type SystemInfo = {
   os: string;
   arch: string;
   speed_multiplier_220m: number;
-  speed_multiplier_600m: number;
   speed_multiplier_v2: number;
 };
 

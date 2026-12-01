@@ -286,7 +286,7 @@ export function HomeView() {
   // ETA: estimated processing time based on audio duration × device speed multiplier
   const etaSeconds = useMemo(() => {
     if (!duration || !systemInfo) return 0;
-    const multiplier = selectedModel === "220m" ? systemInfo.speed_multiplier_220m : selectedModel === "600m" ? systemInfo.speed_multiplier_600m : systemInfo.speed_multiplier_v2;
+    const multiplier = selectedModel === "220m" ? systemInfo.speed_multiplier_220m : systemInfo.speed_multiplier_v2;
     return Math.ceil(duration * multiplier);
   }, [duration, systemInfo, selectedModel]);
   const etaText = etaSeconds > 0;

@@ -161,10 +161,8 @@ const ru: Dict = {
   "models.select": "Выбрать",
   "models.selected": "Выбрано",
   "models.small": "Быстрая",
-  "models.large": "Точная",
   "models.v2": "Точная v2",
   "models.smallDesc": "Обычные заметки и быстрые черновики",
-  "models.largeDesc": "Максимум качества для demanding записей",
   "models.v2Desc": "Пунктуация, регистр, слова и 21 язык встроены",
   "models.parameters": "параметров",
   "models.storagePath": "Путь к моделям",
@@ -307,10 +305,8 @@ const ru: Dict = {
   "onboarding.download": "Скачать модель",
   "onboarding.skip": "Пропустить",
   "onboarding.model220m": "Быстрая — 220M (~880 МБ)",
-  "onboarding.model600m": "Точная — 600M (~2.3 ГБ)",
   "onboarding.modelV2": "Точная v2 — 776M (~1.6 ГБ)",
   "onboarding.model220mDesc": "Быстрая обработка — в 3 раза быстрее реального времени. Качество немного ниже, подходит для черновых заметок и быстрых расшифровок.",
-  "onboarding.model600mDesc": "Высокая точность распознавания. Идеальна для важных совещаний и документов, где качество критично. Работает медленнее — примерно в реальном времени.",
   "onboarding.modelV2Desc": "Новое поколение: пунктуация, регистр и слова из коробки, 21 язык. В разы быстрее 600M.",
   "onboarding.selectModel": "Выберите модель для скачивания",
   "onboarding.modelBadgeFast": "Быстрее",
@@ -330,8 +326,6 @@ const ru: Dict = {
   // Model Download Dialog
   "modelDialog.title": "Модель не готова",
   "modelDialog.message": "Выбранная модель ({model}) ещё не скачана. Скачать сейчас?",
-  "modelDialog.download220m": "Скачать 220M (быстрая, ~880 МБ)",
-  "modelDialog.download600m": "Скачать 600M (точная, ~2.3 ГБ)",
   "modelDialog.cancel": "Отмена",
 
   // Model Load Warning
@@ -495,10 +489,8 @@ const kz: Dict = {
   "models.select": "Таңдау",
   "models.selected": "Таңдалды",
   "models.small": "Жылдам",
-  "models.large": "Дәл",
   "models.v2": "Дәл v2",
   "models.smallDesc": "Күнделікті жазбалар мен жылдам нобайлар",
-  "models.largeDesc": "Күрделі жазбалар үшін максималды сапа",
   "models.v2Desc": "Пунктуация, регистр, сөздер және 21 тіл ішінде",
   "models.parameters": "параметр",
   "models.storagePath": "Модельдер жолы",
@@ -638,10 +630,8 @@ const kz: Dict = {
   "onboarding.download": "Модельді жүктеу",
   "onboarding.skip": "Өткізу",
   "onboarding.model220m": "Жылдам — 220M (~880 МБ)",
-  "onboarding.model600m": "Дәл — 600M (~2.3 ГБ)",
   "onboarding.modelV2": "Дәл v2 — 776M (~1.6 ГБ)",
   "onboarding.model220mDesc": "Жылдам өңдеу — нақты уақыттан 3 есе жылдамырақ. Сапасы сәл төмен, нобайлар мен жылдам жазбалар үшін жарамды.",
-  "onboarding.model600mDesc": "Жоғары тану дәлдігі. Маңызды отырыстар мен құжаттар үшін идеалды. Баялырақ жұмыс істейді — шамамен нақты уақытта.",
   "onboarding.modelV2Desc": "Жаңа буын: пунктуация, регистр және сөздер дайын күйде, 21 тіл. 600M-нан бірнеше есе жылдам.",
   "onboarding.selectModel": "Жүктеу үшін модельді таңдаңыз",
   "onboarding.modelBadgeFast": "Жылдамырақ",
@@ -661,8 +651,6 @@ const kz: Dict = {
   // Model Download Dialog
   "modelDialog.title": "Модель дайын емес",
   "modelDialog.message": "Таңдалған модель ({model}) әлі жүктелмеген. Қазір жүктеу керек пе?",
-  "modelDialog.download220m": "220M жүктеу (жылдам, ~880 МБ)",
-  "modelDialog.download600m": "600M жүктеу (дәл, ~2.3 ГБ)",
   "modelDialog.cancel": "Бас тарту",
 
   // Model Load Warning

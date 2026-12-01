@@ -14,7 +14,6 @@ from ..config import settings
 from ..schemas import JobStatus
 from .audio import run_ffmpeg, wav_duration_seconds
 from .gigaam import GigaAMService
-from .punct_restore import PunctRestoreService
 
 logger = logging.getLogger(__name__)
 
@@ -25,7 +24,6 @@ _DEFAULT_STAGES: list[dict] = [
     {"name": "model_load", "status": "pending", "progress": 0.0, "detail": ""},
     {"name": "transcription", "status": "pending", "progress": 0.0, "detail": ""},
     {"name": "merging", "status": "pending", "progress": 0.0, "detail": ""},
-    {"name": "text_postprocessing", "status": "pending", "progress": 0.0, "detail": ""},
     {"name": "done", "status": "pending", "progress": 0.0, "detail": ""},
 ]
 
@@ -75,10 +73,9 @@ class Job:
 
 
 class JobManager:
-    def __init__(self, jobs_dir: Path, gigaam: GigaAMService, punct_restorer: PunctRestoreService | None = None):
+    def __init__(self, jobs_dir: Path, gigaam: GigaAMService):
         self.jobs_dir = jobs_dir
         self.gigaam = gigaam
-        self.punct_restorer = punct_restorer
         self._jobs: dict[str, Job] = {}
         self._queue: list[str] = []
         self._lock = threading.RLock()
@@ -309,48 +306,16 @@ class JobManager:
             raise InterruptedError
         job.update_stage("merging", "completed", 1.0, "Результат объединён")
 
-        # L1.3: выгружаем GigaAM перед punct-restore — обе модели в RAM не нужны.
-        # L1.4: освобождаем кэш MPS/CUDA после тяжёлой ASR-модели.
-        try:
-            self.gigaam.unload()
-        except Exception:
-            pass
-
-        # Stage: text_postprocessing — восстановление пунктуации и регистра.
-        # Это улучшение поверх сырого текста, не критичный путь: если модель
-        # недоступна или упала — отдаём пользователю сырой текст, а не валим job.
-        job.update_stage("text_postprocessing", "in_progress", 0.0, "Расстановка пунктуации…")
-        final_text = text
-        if job.model == "v2":
-            # e2e-голова GigaAM-Multilingual-v2 выдаёт текст сразу с пунктуацией и регистром —
-            # внешний punct-restore не нужен.
-            job.update_stage("text_postprocessing", "completed", 1.0, "Пунктуация встроена в модель (e2e)")
-        elif self.punct_restorer is not None:
-            try:
-                final_text = self.punct_restorer.restore(text)
-                job.update_stage("text_postprocessing", "completed", 1.0, "Пунктуация восстановлена")
-            except Exception as error:
-                logger.warning("Punct-restore failed for job %s, falling back to raw text: %s", job.id, error, exc_info=True)
-                job.update_stage("text_postprocessing", "failed", 1.0, "Пропущено (модель недоступна)")
-        else:
-            job.update_stage("text_postprocessing", "completed", 1.0, "Пропущено (сервис не настроен)")
-
-        # Выгружаем punct-модель сразу после использования — точно как GigaAM
-        if self.punct_restorer is not None:
-            try:
-                self.punct_restorer.unload()
-            except Exception:
-                pass
+        # Модель НЕ выгружаем: остаётся тёплой для следующей задачи/диктовки,
+        # выгрузит idle-таймер GigaAMService (10 мин) или /api/dictate/unload.
+        # Пунктуация: v2 имеет встроенную (e2e-голова); 220m — быстрые черновики без пунктуации.
 
         job.update_stage("done", "completed", 1.0, "Готово")
-        job.text = final_text
+        job.text = text
         job.update(JobStatus.completed, "Готово", 1.0)
         # Persist transcription.txt to disk so it survives backend restart.
-        # Сырой текст (до пунктуации) тоже сохраняем — пригодится для отладки
-        # и для пересчёта другой версией punct-restore модели без повторного ASR.
         try:
-            (job.directory / "transcription_raw.txt").write_text(text, encoding="utf-8")
-            (job.directory / "transcription.txt").write_text(final_text, encoding="utf-8")
+            (job.directory / "transcription.txt").write_text(text, encoding="utf-8")
         except OSError:
             pass
         # Пословные таймкоды (v2) — отдельно, для субтитров и навигации в UI.

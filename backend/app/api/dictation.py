@@ -40,7 +40,7 @@ async def dictate(
 ) -> dict[str, object]:
     """Тело запроса — сырой WAV (16-bit PCM, любая частота). Ответ: {"text": ...}."""
     if model not in MODELS:
-        return JSONResponse(status_code=422, content={"detail": "Выберите модель 220M, 600M или v2."})
+        return JSONResponse(status_code=422, content={"detail": "Выберите модель 220M или v2."})
     if not is_supported_language(model, expected_language):
         return JSONResponse(status_code=422, content={"detail": "Недопустимый язык распознавания для выбранной модели."})
 
@@ -94,7 +94,7 @@ def dictate_warmup(request: Request, model: str = Query(...)) -> dict[str, str]:
     Синхронно, чтобы Rust-клиент видел состояние «загрузка» по незавершённому HTTP-запросу.
     """
     if model not in MODELS:
-        return JSONResponse(status_code=422, content={"detail": "Выберите модель 220M, 600M или v2."})
+        return JSONResponse(status_code=422, content={"detail": "Выберите модель 220M или v2."})
     gigaam: GigaAMService = request.app.state.gigaam
     if gigaam.is_loaded(model):
         return {"status": "ready"}

@@ -60,7 +60,7 @@ interface DictationStatus {
   hotkey: string;
   trigger: "hold" | "toggle";
   insertMode: "type" | "paste" | "clipboard";
-  model: "220m" | "600m" | "v2";
+  model: "220m" | "v2";
   language: string;
   recording: boolean;
   processing: boolean;

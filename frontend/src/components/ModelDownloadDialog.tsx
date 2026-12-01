@@ -10,7 +10,7 @@ interface ModelDownloadDialogProps {
 export function ModelDownloadDialog({ modelName, onDownload, onCancel }: ModelDownloadDialogProps) {
   const { t, models } = useApp();
   const offered = models.filter((m) => !m.cached);
-  const modelTitle = (id: Model["id"]) => (id === "220m" ? t("models.small") : id === "v2" ? t("models.v2") : t("models.large"));
+  const modelTitle = (id: Model["id"]) => (id === "220m" ? t("models.small") : t("models.v2"));
 
   return (
     <div className="modal-backdrop" onClick={onCancel}>

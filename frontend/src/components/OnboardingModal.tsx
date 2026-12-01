@@ -3,7 +3,7 @@ import { Logo } from "../Logo";
 import { useApp } from "../store";
 import { Icon } from "../icons";
 
-type ModelId = "220m" | "600m" | "v2";
+type ModelId = "220m" | "v2";
 
 interface OnboardingModalProps {
   onDownloadModels: (models: string[]) => void;
@@ -39,19 +39,7 @@ export function OnboardingModal({ onDownloadModels, onSkip }: OnboardingModalPro
 
         {/* Model cards — radio style, only one selectable */}
         <div style={{ display: "flex", flexDirection: "column", gap: "var(--sp-3)", marginBottom: "var(--sp-5)" }}>
-          {/* 600M model — accurate (listed first as recommended) */}
-          <ModelCard
-            id="600m"
-            label={t("onboarding.model600m")}
-            desc={t("onboarding.model600mDesc")}
-            size="~2.3 ГБ"
-            badge={t("onboarding.modelBadgeAccurate")}
-            badgeIcon="verified"
-            selected={selected === "600m"}
-            onSelect={() => setSelected("600m")}
-          />
-
-          {/* v2 — new generation, accurate + punctuation + 21 languages */}
+          {/* v2 — accurate: built-in punctuation, 21 languages */}
           <ModelCard
             id="v2"
             label={t("onboarding.modelV2")}

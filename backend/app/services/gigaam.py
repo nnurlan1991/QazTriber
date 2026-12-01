@@ -41,13 +41,6 @@ MODELS: dict[str, ModelDefinition] = {
         parameters="220M",
         description="Быстрая локальная расшифровка казахской и русской речи.",
     ),
-    "600m": ModelDefinition(
-        id="600m",
-        title="Точная — 600M",
-        gigaam_name="multilingual_large_ctc",
-        parameters="600M",
-        description="Максимальная точность; требует больше памяти и времени загрузки.",
-    ),
     "v2": ModelDefinition(
         id="v2",
         title="Точная v2 (large-v.2) — 776M",
@@ -89,7 +82,7 @@ def v2_language_tag(language: str | None) -> str | None:
 
 
 def is_supported_language(model_id: str, language: str | None) -> bool:
-    """Валидация expected_language для модели: старые значения для 220m/600m, старые + теги v2 для v2."""
+    """Валидация expected_language для модели: старые значения для 220m, старые + теги v2 для v2."""
     if not language:
         return True
     if model_id == "v2":
@@ -301,6 +294,11 @@ class GigaAMService:
         self._model = None
         self._active_model_id: str | None = None
         self._lock = threading.RLock()
+        # ponytail: одна модель держится тёплой 10 минут после последнего
+        # использования (reload v2 стоил 40–80с на каждую задачу); при нехватке
+        # памяти на слабых машинах уменьшить TTL здесь.
+        self.idle_unload_seconds = 600
+        self._idle_timer: threading.Timer | None = None
         apply_torch_threads()
 
     @staticmethod
@@ -345,7 +343,7 @@ class GigaAMService:
 
     def model_path(self, model_id: str) -> Path:
         if model_id not in MODELS:
-            raise ValueError("Допустимы только модели 220M, 600M и v2.")
+            raise ValueError("Допустимы только модели 220M и v2.")
         return self.models_dir / f"{MODELS[model_id].gigaam_name}.ckpt"
 
     def model_info(self, model_id: str) -> dict[str, object]:
@@ -530,7 +528,7 @@ class GigaAMService:
     ) -> None:
         """Скачивает файлы модели (ckpt, токенизаторы, VAD) с прогрессом и атомарным сохранением."""
         if model_id not in MODELS:
-            raise ValueError("Допустимы только модели 220M, 600M и v2.")
+            raise ValueError("Допустимы только модели 220M и v2.")
         with self._lock:
             definition = MODELS[model_id]
             self.models_dir.mkdir(parents=True, exist_ok=True)
@@ -540,17 +538,17 @@ class GigaAMService:
             files = self._model_files(model_id)
 
             def cached(name: str, expected_hash: str | None) -> bool:
-                path = self.models_dir / name
-                return path.is_file() and (
-                    expected_hash is None or self._checksum(path) == expected_hash
-                )
+                # Только существование: md5-проверка гигабайтных файлов на каждый
+                # load() стоила секунд и шла под локом. Целостность гарантируют
+                # атомарная замена после скачивания и проверка суммы там же.
+                return (self.models_dir / name).is_file()
 
             if all(cached(name, expected) for name, expected in files):
                 report(f"Модель {definition.parameters} уже сохранена на диске.", 1.0)
                 return
 
             # Check disk space before download (only runs when something is missing)
-            model_size_bytes = 2_500_000_000  # Conservative estimate: 2.5GB (largest single item is 600M ckpt at ~2.3GB)
+            model_size_bytes = 2_500_000_000  # Conservative estimate: 2.5GB (largest is the v2 ckpt at ~1.6GB; 2x headroom for .part)
             try:
                 disk_usage = shutil.disk_usage(str(self.models_dir))
                 if disk_usage.free < model_size_bytes * 2:  # Require 2x model size for safety
@@ -598,6 +596,9 @@ class GigaAMService:
                     (self.models_dir / (name + ".part")).unlink(missing_ok=True)
 
     def unload(self) -> None:
+        if self._idle_timer is not None:
+            self._idle_timer.cancel()
+            self._idle_timer = None
         self._model = None
         self._active_model_id = None
         if torch.cuda.is_available():
@@ -609,9 +610,27 @@ class GigaAMService:
                 pass
         gc.collect()
 
+    def _arm_idle_unload(self) -> None:
+        """Перезаводит таймер: выгрузить модель после idle_unload_seconds бездействия."""
+        if self._idle_timer is not None:
+            self._idle_timer.cancel()
+        timer = threading.Timer(self.idle_unload_seconds, self._idle_unload)
+        timer.daemon = True
+        timer.start()
+        self._idle_timer = timer
+
+    def _idle_unload(self) -> None:
+        with self._lock:
+            if self._model is not None:
+                logger.info(
+                    "Модель %s выгружена после %d мин бездействия.",
+                    self._active_model_id, self.idle_unload_seconds // 60,
+                )
+                self.unload()
+
     def load(self, model_id: str, report: Callable[[str, float], None]) -> None:
         if model_id not in MODELS:
-            raise ValueError("Допустимы только модели 220M, 600M и v2.")
+            raise ValueError("Допустимы только модели 220M и v2.")
         with self._lock:
             if self._active_model_id == model_id and self._model is not None:
                 return
@@ -636,6 +655,7 @@ class GigaAMService:
             )
             self._active_model_id = model_id
             report(f"Модель {definition.parameters} готова.", 0.3)
+            self._arm_idle_unload()
 
     def transcribe(
         self,
@@ -650,6 +670,34 @@ class GigaAMService:
     ) -> str:
         """Расшифровывает WAV. Для v2: language — тег conditioning (None = авто), head — 'e2e'|'raw',
         segments_out — сюда складываются сегменты с пословными таймкодами (если передан список)."""
+        result = self._transcribe_impl(
+            model_id, wav_path, chunks_dir, report, cancelled,
+            language=language, head=head, segments_out=segments_out,
+        )
+        # Модель остаётся тёплой: следующая задача/диктовка не платит 40–80с за reload.
+        self._arm_idle_unload()
+        # Кэш MPS/CUDA копится между задачами (веса остаются в памяти) — на 8 ГБ
+        # машинах это выливалось в swap. Освобождаем неиспользуемые блоки.
+        if torch.backends.mps.is_available():
+            try:
+                torch.mps.empty_cache()
+            except RuntimeError:
+                pass
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+        return result
+
+    def _transcribe_impl(
+        self,
+        model_id: str,
+        wav_path: Path,
+        chunks_dir: Path,
+        report: Callable[[str, float], None],
+        cancelled: Callable[[], bool],
+        language: str | None = None,
+        head: str | None = None,
+        segments_out: list[dict] | None = None,
+    ) -> str:
         self.load(model_id, report)
         if model_id == "v2":
             return self._transcribe_v2(
@@ -736,7 +784,7 @@ class GigaAMService:
                 segments_out.clear()
             return ""
 
-        batch_size = 4 if device in {"mps", "cuda"} else (cpu_batch_size("600m") or 4)
+        batch_size = 4 if device in {"mps", "cuda"} else (cpu_batch_size("v2") or 4)
         want_words = segments_out is not None
         texts: list[str] = []
         dataset = AudioDataset(segments, tokenizer=None)

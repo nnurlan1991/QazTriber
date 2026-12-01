@@ -147,7 +147,7 @@ def test_run_stops_on_cancelled_between_models(
 
         mgr._run()
 
-        # _run should stop after 220m, never reach 600m
+        # _run should stop after 220m, never reach v2
         assert call_count["count"] == 1
         assert mgr.status == "cancelled"
 
@@ -173,7 +173,7 @@ def test_run_check_just_before_model_download(
         mgr._run()
 
         # Should have called ensure_download for 220m only,
-        # then broken out before 600m
+        # then broken out before v2
         assert call_count["count"] == 1
         assert mgr.status == "cancelled"
 

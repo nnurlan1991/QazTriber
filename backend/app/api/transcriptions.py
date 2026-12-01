@@ -124,22 +124,18 @@ def system_info(request: Request) -> SystemInfoResponse:
 
     # Оценка скорости: множитель относительно реального времени
     # На основе empirics: модель 220M на MPS ~0.35x, на CPU ~1.2x
-    # 600M примерно в 2x медленнее 220M
     if device == "mps":
         speed_220m = 0.35
-        speed_600m = 0.70
         # Спайк v2 на MPS: RTF 0.05–0.06 (31.7s аудио → 1.5s инференс)
         speed_v2 = 0.06
     elif device == "cuda":
         speed_220m = 0.20
-        speed_600m = 0.45
         speed_v2 = 0.05
     else:
         # CPU — зависит от ядер
         cpu_count = os.cpu_count() or 4
         base = max(0.8, 2.5 - cpu_count * 0.15)
         speed_220m = base
-        speed_600m = base * 2.0
         # Спайк v2 на CPU (M-серия, 8 ядер): RTF 0.10–0.17
         speed_v2 = base * 0.12
 
@@ -151,7 +147,6 @@ def system_info(request: Request) -> SystemInfoResponse:
         os=f"{platform.system()} {platform.release()}",
         arch=platform.machine(),
         speed_multiplier_220m=speed_220m,
-        speed_multiplier_600m=speed_600m,
         speed_multiplier_v2=round(speed_v2, 2),
     )
 
@@ -170,7 +165,7 @@ def preload_status(request: Request) -> PreloadResponse:
 def preload_models(request: Request, body: PreloadRequest | None = None) -> PreloadResponse:
     """Start downloading selected models (or all if body omitted).
 
-    Body: ``{"models": ["220m", "600m"]}`` or ``null`` to download all.
+    Body: ``{"models": ["220m", "v2"]}`` or ``null`` to download all.
     Without explicit body, FastAPI treats ``models`` as a query parameter —
     which previously caused silent download of ALL models regardless of user
     selection. We now require the JSON body form.
@@ -288,7 +283,7 @@ async def create_transcription(
     end_seconds: float | None = Form(None),
 ) -> JobResponse:
     if model not in MODELS:
-        raise HTTPException(status_code=422, detail="Выберите модель 220M, 600M или v2.")
+        raise HTTPException(status_code=422, detail="Выберите модель 220M или v2.")
     if not is_supported_language(model, expected_language):
         raise HTTPException(status_code=422, detail="Недопустимый язык распознавания для выбранной модели.")
     filename = file.filename or "recording.webm"

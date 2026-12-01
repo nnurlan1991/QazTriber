@@ -29,7 +29,7 @@ const MAX_RECORD_SECS: u64 = 120;
 const DICTATE_TIMEOUT_SECS: u64 = 400;
 const WARMUP_TIMEOUT_SECS: u64 = 190;
 
-const MODELS: [&str; 3] = ["220m", "600m", "v2"];
+const MODELS: [&str; 2] = ["220m", "v2"];
 const LANGUAGES: [&str; 3] = ["kazakh", "russian", "mixed"];
 const TRIGGERS: [&str; 2] = ["hold", "toggle"];
 const INSERT_MODES: [&str; 3] = ["type", "paste", "clipboard"];
@@ -743,6 +743,7 @@ mod tests {
     fn sanitize_falls_back() {
         assert_eq!(sanitize("220m", &MODELS, "220m"), "220m");
         assert_eq!(sanitize("v2", &MODELS, "220m"), "v2");
+        assert_eq!(sanitize("600m", &MODELS, "220m"), "220m");
         assert_eq!(sanitize("hack", &MODELS, "220m"), "220m");
         assert_eq!(sanitize("hold", &TRIGGERS, "hold"), "hold");
         assert_eq!(sanitize("toggle", &TRIGGERS, "hold"), "toggle");

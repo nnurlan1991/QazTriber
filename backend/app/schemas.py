@@ -27,7 +27,7 @@ class PreloadStatus(str, Enum):
 
 
 class ModelResponse(BaseModel):
-    id: Literal["220m", "600m", "v2"]
+    id: Literal["220m", "v2"]
     title: str
     gigaam_name: str
     parameters: str
@@ -51,8 +51,8 @@ class JobResponse(BaseModel):
     stage: str
     error: str | None = None
     error_code: str | None = None
-    model: Literal["220m", "600m", "v2"]
-    # kazakh/russian/mixed для 220m/600m; для v2 ещё теги language-conditioning и auto.
+    model: Literal["220m", "v2"]
+    # kazakh/russian/mixed для 220m; для v2 ещё теги language-conditioning и auto.
     expected_language: str
     filename: str
     stages: list[StageStatus] = Field(default_factory=list)
@@ -74,14 +74,14 @@ class TranscriptionSegment(BaseModel):
 class ResultResponse(BaseModel):
     id: str
     text: str
-    model: Literal["220m", "600m", "v2"]
+    model: Literal["220m", "v2"]
     expected_language: str
     duration_seconds: float | None = None
     segments: list[TranscriptionSegment] | None = None
 
 
 class ModelDownloadStatus(BaseModel):
-    model_id: Literal["220m", "600m", "v2"]
+    model_id: Literal["220m", "v2"]
     status: Literal["pending", "downloading", "completed", "failed"]
     progress: float = Field(ge=0, le=1, default=0.0)
 
@@ -97,7 +97,7 @@ class PreloadResponse(BaseModel):
 
 class PreloadRequest(BaseModel):
     """Body for POST /api/models/preload — explicitly lists models to download."""
-    models: list[Literal["220m", "600m", "v2"]] | None = None
+    models: list[Literal["220m", "v2"]] | None = None
 
 
 class ModelsStoragePathResponse(BaseModel):
@@ -130,5 +130,4 @@ class SystemInfoResponse(BaseModel):
     # 1.0 = транскрипция идёт 1:1 с длительностью аудио
     # 0.4 = транскрипция в 2.5x быстрее реального времени
     speed_multiplier_220m: float
-    speed_multiplier_600m: float
     speed_multiplier_v2: float

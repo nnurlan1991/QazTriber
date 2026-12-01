@@ -102,7 +102,12 @@ export function defaultDisplayName(index: number, lang: "ru" | "kz"): string {
 }
 
 export function loadPrefs(): Prefs {
-  return { ...DEFAULT_PREFS, ...safeParse<Partial<Prefs>>(localStorage.getItem(PREFS_KEY), {}) };
+  const prefs = { ...DEFAULT_PREFS, ...safeParse<Partial<Prefs>>(localStorage.getItem(PREFS_KEY), {}) };
+  // Миграция: 600m удалён в v1.5.1 — несуществующая дефолтная модель → 220m.
+  if (prefs.defaultModel !== "220m" && prefs.defaultModel !== "v2") {
+    prefs.defaultModel = "220m";
+  }
+  return prefs;
 }
 
 export function savePrefs(prefs: Prefs): void {
