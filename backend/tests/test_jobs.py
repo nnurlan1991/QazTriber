@@ -10,7 +10,7 @@ from backend.app.services.jobs import JobManager
 
 
 class FakeGigaAM:
-    def transcribe(self, model, wav_path, chunks_dir, report, cancelled):
+    def transcribe(self, model, wav_path, chunks_dir, report, cancelled, **kwargs):
         assert model == "220m"
         assert wav_path.exists()
         assert not cancelled()

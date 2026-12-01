@@ -12,8 +12,8 @@ from fastapi import APIRouter, File, Form, HTTPException, Query, Request, Upload
 from fastapi.responses import FileResponse, StreamingResponse
 
 from ..config import settings
-from ..schemas import JobResponse, JobStatus, ModelResponse, ModelsStoragePathResponse, PreloadRequest, PreloadResponse, ResultResponse, SessionResponse, SystemInfoResponse
-from ..services.gigaam import GigaAMService, MODELS, ModelPreloadManager
+from ..schemas import JobResponse, JobStatus, ModelResponse, ModelsStoragePathResponse, PreloadRequest, PreloadResponse, ResultResponse, SessionResponse, SystemInfoResponse, TranscriptionSegment
+from ..services.gigaam import GigaAMService, MODELS, ModelPreloadManager, is_supported_language
 from ..services.jobs import Job, JobManager
 
 router = APIRouter(prefix="/api", tags=["transcriptions"])
@@ -128,15 +128,20 @@ def system_info(request: Request) -> SystemInfoResponse:
     if device == "mps":
         speed_220m = 0.35
         speed_600m = 0.70
+        # Спайк v2 на MPS: RTF 0.05–0.06 (31.7s аудио → 1.5s инференс)
+        speed_v2 = 0.06
     elif device == "cuda":
         speed_220m = 0.20
         speed_600m = 0.45
+        speed_v2 = 0.05
     else:
         # CPU — зависит от ядер
         cpu_count = os.cpu_count() or 4
         base = max(0.8, 2.5 - cpu_count * 0.15)
         speed_220m = base
         speed_600m = base * 2.0
+        # Спайк v2 на CPU (M-серия, 8 ядер): RTF 0.10–0.17
+        speed_v2 = base * 0.12
 
     return SystemInfoResponse(
         device=device,
@@ -147,6 +152,7 @@ def system_info(request: Request) -> SystemInfoResponse:
         arch=platform.machine(),
         speed_multiplier_220m=speed_220m,
         speed_multiplier_600m=speed_600m,
+        speed_multiplier_v2=round(speed_v2, 2),
     )
 
 
@@ -282,9 +288,9 @@ async def create_transcription(
     end_seconds: float | None = Form(None),
 ) -> JobResponse:
     if model not in MODELS:
-        raise HTTPException(status_code=422, detail="Выберите модель 220M или 600M.")
-    if expected_language not in {"kazakh", "russian", "mixed"}:
-        raise HTTPException(status_code=422, detail="Допустимы языки: казахский, русский или смешанный.")
+        raise HTTPException(status_code=422, detail="Выберите модель 220M, 600M или v2.")
+    if not is_supported_language(model, expected_language):
+        raise HTTPException(status_code=422, detail="Недопустимый язык распознавания для выбранной модели.")
     filename = file.filename or "recording.webm"
     if Path(filename).suffix.lower() not in SUPPORTED_EXTENSIONS:
         raise HTTPException(status_code=415, detail="Поддерживаются WAV, MP3, M4A, FLAC, OGG и WEBM.")
@@ -367,6 +373,18 @@ def resume_transcription(request: Request, job_id: str) -> JobResponse:
     return job_response(job)
 
 
+def _load_segments(job_id: str) -> list[TranscriptionSegment] | None:
+    """Пословные таймкоды (v2) из transcription_segments.json, если есть."""
+    path = settings.jobs_dir / job_id / "transcription_segments.json"
+    if not path.is_file():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return [TranscriptionSegment(**item) for item in data]
+    except (OSError, json.JSONDecodeError, TypeError, ValueError):
+        return None
+
+
 @router.get("/transcriptions/{job_id}/result", response_model=ResultResponse)
 def transcription_result(request: Request, job_id: str) -> ResultResponse:
     """Return transcription result.
@@ -376,11 +394,13 @@ def transcription_result(request: Request, job_id: str) -> ResultResponse:
     """
     # Try in-memory job first (don't use get_job() — it raises 404 if not found)
     job = manager(request).get(job_id)
+    segments = _load_segments(job_id)
     if job and job.status == JobStatus.completed and job.text is not None:
         return ResultResponse(
             id=job.id, text=job.text, model=job.model,
             expected_language=job.expected_language,
             duration_seconds=job.duration_seconds,
+            segments=segments,
         )
 
     # Fallback: read from disk
@@ -413,6 +433,7 @@ def transcription_result(request: Request, job_id: str) -> ResultResponse:
         id=job_id, text=text, model=model,
         expected_language=expected_language,
         duration_seconds=duration_seconds,
+        segments=segments,
     )
 
 

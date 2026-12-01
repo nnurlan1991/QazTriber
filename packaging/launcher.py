@@ -4,9 +4,14 @@ from __future__ import annotations
 import logging
 import sys
 
-import uvicorn
+from backend.app.services.cpu_tuning import configure_windows_cpu
 
-from backend.app.main import app
+# Должно выполняться до импорта torch: OpenMP/MKL читают env один раз при загрузке.
+configure_windows_cpu()
+
+import uvicorn  # noqa: E402
+
+from backend.app.main import app  # noqa: E402
 
 HOST = "127.0.0.1"
 PORT = 8765

@@ -9,8 +9,18 @@ export type LogEntry = {
   message: string;
 };
 
+export type ModelId = "220m" | "600m" | "v2";
+
+export type WordTimestamp = { text: string; start: number; end: number };
+export type TranscriptionSegment = {
+  start: number;
+  end: number;
+  text: string;
+  words: WordTimestamp[] | null;
+};
+
 export type Model = {
-  id: "220m" | "600m";
+  id: ModelId;
   title: string;
   gigaam_name: string;
   parameters: string;
@@ -34,15 +44,15 @@ export type Job = {
   stage: string;
   error: string | null;
   error_code: string | null;
-  model: "220m" | "600m";
-  expected_language: "kazakh" | "russian" | "mixed";
+  model: ModelId;
+  expected_language: string;
   filename: string;
   stages: StageStatus[];
 };
 
-export type Result = { id: string; text: string; model: "220m" | "600m"; expected_language: "kazakh" | "russian" | "mixed"; duration_seconds: number | null };
+export type Result = { id: string; text: string; model: ModelId; expected_language: string; duration_seconds: number | null; segments?: TranscriptionSegment[] | null };
 export type ModelDownloadStatus = {
-  model_id: "220m" | "600m";
+  model_id: ModelId;
   status: "pending" | "downloading" | "completed" | "failed";
   progress: number;
 };
@@ -58,6 +68,7 @@ export type SystemInfo = {
   arch: string;
   speed_multiplier_220m: number;
   speed_multiplier_600m: number;
+  speed_multiplier_v2: number;
 };
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -189,7 +200,7 @@ export async function saveAndOpenTxt(content: string, filename: string): Promise
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = filename.endsWith(".txt") ? filename : `${filename}.txt`;
+    a.download = /\.(txt|srt|vtt)$/i.test(filename) ? filename : `${filename}.txt`;
     a.style.display = "none";
     document.body.appendChild(a);
     a.click();
@@ -220,7 +231,7 @@ export const getLogs = async (tail = 100, level = "INFO"): Promise<LogEntry[]> =
   return data.lines.map(parseLogLine);
 };
 
-export async function createJob(file: File, model: Model["id"], expectedLanguage: Job["expected_language"], start: number, end: number): Promise<Job> {
+export async function createJob(file: File, model: ModelId, expectedLanguage: string, start: number, end: number): Promise<Job> {
   const form = new FormData();
   form.append("file", file);
   form.append("model", model);

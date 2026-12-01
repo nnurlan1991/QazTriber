@@ -125,10 +125,16 @@ export function DownloadProgressModal({ onClose }: DownloadProgressModalProps) {
     // Fallback: derive from overall preload state
     const isActive = activeModelId === modelId;
     return {
-      model_id: modelId as "220m" | "600m",
+      model_id: modelId as "220m" | "600m" | "v2",
       status: isActive ? "downloading" : isCompleted ? "completed" : "pending",
       progress: isActive ? (preload?.progress ?? 0) : isCompleted ? 1 : 0,
     };
+  };
+
+  const MODEL_LABELS: Record<string, { name: string; size: string }> = {
+    "220m": { name: "220M", size: "~880 МБ" },
+    "600m": { name: "600M", size: "~2.3 ГБ" },
+    "v2": { name: "776M", size: "~1.6 ГБ" },
   };
 
   return (
@@ -157,7 +163,7 @@ export function DownloadProgressModal({ onClose }: DownloadProgressModalProps) {
         </div>
 
         {/* Per-model progress cards */}
-        {["220m", "600m"].map((modelId) => {
+        {["220m", "600m", "v2"].map((modelId) => {
           const ms = getModelStatus(modelId);
           const isModelDownloading = ms.status === "downloading";
           const isModelCompleted = ms.status === "completed";
@@ -198,10 +204,10 @@ export function DownloadProgressModal({ onClose }: DownloadProgressModalProps) {
                     flex: "0 0 auto",
                   }}
                 >
-                  {modelId === "220m" ? "220M" : "600M"}
+                  {MODEL_LABELS[modelId]?.name ?? modelId}
                 </span>
                 <span style={{ fontSize: 12, color: "var(--on-surface-variant)", flex: 1 }}>
-                  {modelId === "220m" ? "~880 МБ" : "~2.3 ГБ"}
+                  {MODEL_LABELS[modelId]?.size ?? ""}
                 </span>
 
                 {/* Status label */}

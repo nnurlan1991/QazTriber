@@ -21,8 +21,13 @@ from pathlib import Path
 
 from .config import settings
 from .services.audio import run_ffmpeg, wav_duration_seconds
-from .services.gigaam import GigaAMService, MODELS
-from .services.punct_restore import PunctRestoreService
+from .services.cpu_tuning import configure_windows_cpu
+
+# До импорта gigaam/torch: OpenMP читает env один раз при загрузке либы.
+configure_windows_cpu()
+
+from .services.gigaam import GigaAMService, MODELS  # noqa: E402
+from .services.punct_restore import PunctRestoreService  # noqa: E402
 
 MIN_DURATION_SECONDS = 0.25
 
@@ -74,7 +79,11 @@ def _transcribe_files(args: argparse.Namespace) -> int:
             gigaam.ensure_download(args.model, _report)
 
         punct: PunctRestoreService | None = None
-        if not args.no_punct:
+        head: str | None = None
+        if args.model == "v2":
+            # Пунктуация и регистр встроены (e2e-голова); --no-punct отдаёт сырую голову raw.
+            head = "raw" if args.no_punct else "e2e"
+        elif not args.no_punct:
             punct = PunctRestoreService(settings.punct_model_dir)
             if not punct.is_available:
                 _warn(
@@ -95,7 +104,8 @@ def _transcribe_files(args: argparse.Namespace) -> int:
                     text = ""
                     if duration >= MIN_DURATION_SECONDS:
                         text = gigaam.transcribe(
-                            args.model, normalized, work / "chunks", _report, lambda: False
+                            args.model, normalized, work / "chunks", _report, lambda: False,
+                            language=args.language, head=head,
                         )
                         if punct is not None:
                             try:
@@ -152,8 +162,9 @@ def main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="command", required=True)
     p = sub.add_parser("transcribe", help="Расшифровать аудиофайл (wav/mp3/m4a/flac/ogg/webm или `-` для stdin).")
     p.add_argument("files", nargs="+", help="Аудиофайл(ы); `-` читает WAV из stdin.")
-    p.add_argument("--model", choices=sorted(MODELS), default="220m", help="220M — быстрая, 600M — точная.")
-    p.add_argument("--no-punct", action="store_true", help="Не восстанавливать пунктуацию.")
+    p.add_argument("--model", choices=sorted(MODELS), default="220m", help="220M — быстрая, 600M — точная, v2 — точная с встроенной пунктуацией и 21 языком.")
+    p.add_argument("--language", default=None, help="Язык распознавания (для v2): auto, ru, kk, ky, uz... или kazakh/russian/mixed.")
+    p.add_argument("--no-punct", action="store_true", help="Не восстанавливать пунктуацию (для v2 — сырая голова raw).")
     p.add_argument("--json", action="store_true", help="JSON в stdout вместо простого текста.")
     p.add_argument("--download", action="store_true", help="Скачать модель, если её нет на диске.")
     args = parser.parse_args(argv)

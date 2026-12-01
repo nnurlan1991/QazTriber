@@ -17,7 +17,7 @@ from fastapi import APIRouter, Query, Request
 from fastapi.responses import JSONResponse
 
 from ..services.audio import run_ffmpeg, wav_duration_seconds
-from ..services.gigaam import GigaAMService, MODELS
+from ..services.gigaam import GigaAMService, MODELS, is_supported_language
 from ..services.jobs import JobManager
 
 logger = logging.getLogger(__name__)
@@ -40,9 +40,9 @@ async def dictate(
 ) -> dict[str, object]:
     """Тело запроса — сырой WAV (16-bit PCM, любая частота). Ответ: {"text": ...}."""
     if model not in MODELS:
-        return JSONResponse(status_code=422, content={"detail": "Выберите модель 220M или 600M."})
-    if expected_language not in {"kazakh", "russian", "mixed"}:
-        return JSONResponse(status_code=422, content={"detail": "Допустимы языки: казахский, русский или смешанный."})
+        return JSONResponse(status_code=422, content={"detail": "Выберите модель 220M, 600M или v2."})
+    if not is_supported_language(model, expected_language):
+        return JSONResponse(status_code=422, content={"detail": "Недопустимый язык распознавания для выбранной модели."})
 
     data = await request.body()
     if not data:
@@ -61,7 +61,10 @@ async def dictate(
             duration = wav_duration_seconds(normalized)
             if duration < MIN_DURATION_SECONDS:
                 return {"text": "", "duration_seconds": duration}
-            text = gigaam.transcribe(model, normalized, tmp_dir / "chunks", _noop_report, lambda: False)
+            text = gigaam.transcribe(
+                model, normalized, tmp_dir / "chunks", _noop_report, lambda: False,
+                language=expected_language,
+            )
     except Exception as error:
         logger.error("Dictation failed: %s", error)
         return JSONResponse(status_code=500, content={"detail": f"Ошибка диктовки: {error}"})
@@ -91,7 +94,7 @@ def dictate_warmup(request: Request, model: str = Query(...)) -> dict[str, str]:
     Синхронно, чтобы Rust-клиент видел состояние «загрузка» по незавершённому HTTP-запросу.
     """
     if model not in MODELS:
-        return JSONResponse(status_code=422, content={"detail": "Выберите модель 220M или 600M."})
+        return JSONResponse(status_code=422, content={"detail": "Выберите модель 220M, 600M или v2."})
     gigaam: GigaAMService = request.app.state.gigaam
     if gigaam.is_loaded(model):
         return {"status": "ready"}

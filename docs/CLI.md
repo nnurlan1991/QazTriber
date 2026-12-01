@@ -32,6 +32,8 @@ backend/.venv/bin/python -m backend.app.cli transcribe file.mp3
 ```bash
 qaztriber-backend transcribe meeting.mp3              # текст в stdout
 qaztriber-backend transcribe rec.wav --model 600m     # точная модель
+qaztriber-backend transcribe rec.wav --model v2       # v2: пунктуация+регистр встроены, 21 язык
+qaztriber-backend transcribe rec.wav --model v2 --language kk  # язык для v2 (auto|ru|kk|ky|uz|…)
 qaztriber-backend transcribe rec.mp3 --no-punct       # без восстановления пунктуации
 qaztriber-backend transcribe rec.mp3 --json           # {"file","text","duration_seconds"}
 qaztriber-backend transcribe a.mp3 b.wav              # пачка файлов (модель грузится один раз)
@@ -45,10 +47,11 @@ qaztriber-backend transcribe rec.mp3 --download       # скачать моде�
 
 | Флаг | По умолчанию | Описание |
 |------|--------------|----------|
-| `--model` | `220m` | `220m` — быстрая (~3x realtime), `600m` — точная (~1x realtime) |
-| `--no-punct` | выкл. | Пропустить восстановление пунктуации/регистра |
+| `--model` | `220m` | `220m` — быстрая (~3x realtime), `600m` — точная (~1x realtime), `v2` — 776M: точная + пунктуация/регистр/слова встроены (~20x realtime на MPS) |
+| `--language` | `auto` | Язык для `v2`: `auto` или ISO-тег (`ru`, `kk`, `en`, `ky`, `uz`, … — всего 21). Для 220m/600m: `kazakh`/`russian`/`mixed` |
+| `--no-punct` | выкл. | Пропустить восстановление пунктуации/регистра (для `v2` переключает на raw-голову — текст без пунктуации) |
 | `--json` | выкл. | JSON вместо простого текста |
-| `--download` | выкл. | Скачать модель при отсутствии (880 МБ / 2.3 ГБ) |
+| `--download` | выкл. | Скачать модель при отсутствии (880 МБ / 2.3 ГБ / 1.6 ГБ) |
 
 ## Контракт для агентов (Claude Code, opencode и т.п.)
 

@@ -350,12 +350,13 @@ fn save_and_open_txt(content: String, filename: String) -> Result<String, String
     fs::create_dir_all(&downloads_dir)
         .map_err(|e| format!("Не удалось создать папку: {}", e))?;
 
-    // Sanitize filename — keep it simple, only alphanumerics + dash + .txt
+    // Sanitize filename — keep it simple, only alphanumerics + dash + known extensions
     let safe_name = filename
         .chars()
         .map(|c| if c.is_alphanumeric() || c == '-' || c == '.' { c } else { '_' })
         .collect::<String>();
-    let file_path: PathBuf = downloads_dir.join(if safe_name.ends_with(".txt") {
+    let has_known_ext = [".txt", ".srt", ".vtt"].iter().any(|ext| safe_name.ends_with(ext));
+    let file_path: PathBuf = downloads_dir.join(if has_known_ext {
         safe_name
     } else {
         format!("{}.txt", safe_name)

@@ -20,7 +20,7 @@
 
 - **Frontend:** Tauri 2.x + React 18 + TypeScript + Vite. Дизайн-система obsidian+gold в `frontend/src/styles.css`
 - **Backend (sidecar):** Python 3.11, FastAPI, Uvicorn, PyInstaller (`--onedir`) → `src-tauri/binaries/qaztriber-backend/`. venv: `backend/.venv/bin/python`
-- **ИИ модель:** PyTorch (не ONNX, не CoreML/ANE). GigaAM CTC: 220M (~880 МБ, быстрая) + 600M (~2.3 ГБ, точная). Скачиваются при первом запуске. Инференс: MPS на Apple Silicon, CPU на Intel/Windows
+- **ИИ модель:** PyTorch (не ONNX, не CoreML/ANE). GigaAM CTC: 220M (~880 МБ, быстрая) + 600M (~2.3 ГБ, точная) + **v2 / multilingual_v2_rnnt 776M (~1.6 ГБ: пунктуация, регистр, пословные таймкоды, VAD и 21 язык встроены; dual-head RNN-T e2e/raw; для v2 punct-restore пропускается)**. Скачиваются при первом запуске. Инференс: MPS на Apple Silicon, CPU на Intel/Windows
 
 ## Build Pipeline
 

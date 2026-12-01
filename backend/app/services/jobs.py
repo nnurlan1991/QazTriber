@@ -284,6 +284,7 @@ class JobManager:
         monitor.start()
 
         text: str | None = None
+        segments: list[dict] | None = [] if job.model == "v2" else None
         try:
             text = self.gigaam.transcribe(
                 job.model,
@@ -291,6 +292,8 @@ class JobManager:
                 job.directory / "chunks",
                 report,
                 lambda: job.cancelled,
+                language=job.expected_language,
+                segments_out=segments,
             )
         except InterruptedError:
             # If timeout triggered the cancellation, convert to RuntimeError
@@ -318,7 +321,11 @@ class JobManager:
         # недоступна или упала — отдаём пользователю сырой текст, а не валим job.
         job.update_stage("text_postprocessing", "in_progress", 0.0, "Расстановка пунктуации…")
         final_text = text
-        if self.punct_restorer is not None:
+        if job.model == "v2":
+            # e2e-голова GigaAM-Multilingual-v2 выдаёт текст сразу с пунктуацией и регистром —
+            # внешний punct-restore не нужен.
+            job.update_stage("text_postprocessing", "completed", 1.0, "Пунктуация встроена в модель (e2e)")
+        elif self.punct_restorer is not None:
             try:
                 final_text = self.punct_restorer.restore(text)
                 job.update_stage("text_postprocessing", "completed", 1.0, "Пунктуация восстановлена")
@@ -346,6 +353,14 @@ class JobManager:
             (job.directory / "transcription.txt").write_text(final_text, encoding="utf-8")
         except OSError:
             pass
+        # Пословные таймкоды (v2) — отдельно, для субтитров и навигации в UI.
+        if segments:
+            try:
+                (job.directory / "transcription_segments.json").write_text(
+                    json.dumps(segments, ensure_ascii=False), encoding="utf-8"
+                )
+            except OSError:
+                pass
         # Update metadata.json with completion status
         metadata_path = job.directory / "metadata.json"
         if metadata_path.is_file():

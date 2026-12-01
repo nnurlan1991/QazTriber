@@ -162,17 +162,50 @@ def test_api_logs_missing_file(app_with_logging) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Test 5: no print() calls in backend/app/
+# Test 5: Windows ConnectionResetError filter drops only that exception
+# ---------------------------------------------------------------------------
+
+def test_win_reset_filter_drops_only_connection_reset() -> None:
+    import logging
+    import sys
+
+    from backend.app.logging_config import _WinResetFilter
+
+    flt = _WinResetFilter()
+
+    def record(exc: BaseException | None) -> logging.LogRecord:
+        exc_info = None
+        if exc is not None:
+            try:
+                raise exc
+            except type(exc):
+                exc_info = sys.exc_info()
+        return logging.LogRecord("asyncio", logging.ERROR, __file__, 1, "msg", None, exc_info)
+
+    assert flt.filter(record(ConnectionResetError("WinError 10054"))) is False
+    assert flt.filter(record(ValueError("boom"))) is True
+    assert flt.filter(record(None)) is True
+
+
+# ---------------------------------------------------------------------------
+# Test 6: no print() calls in backend/app/
 # ---------------------------------------------------------------------------
 
 def test_no_print_calls_remain() -> None:
-    """Scan all Python files in backend/app/ — no bare print() should exist."""
+    """Scan all Python files in backend/app/ — no bare print() should exist.
+
+    CLI-скрипты исключены: print в stderr — их выходной канал (cli.py),
+    quantize_punct.py — офлайн-утилита, запускаемая вручную.
+    """
     project_root = Path(__file__).resolve().parents[2]  # QazTriber-main/
     app_dir = project_root / "backend" / "app"
+    exempt = {"cli.py", "quantize_punct.py"}
 
     violations: list[str] = []
 
     for py_file in sorted(app_dir.rglob("*.py")):
+        if py_file.name in exempt:
+            continue
         source = py_file.read_text(encoding="utf-8")
         try:
             tree = ast.parse(source, filename=str(py_file))

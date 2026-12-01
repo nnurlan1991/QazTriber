@@ -1,13 +1,16 @@
 import { useApp } from "../store";
+import type { Model } from "../api";
 
 interface ModelDownloadDialogProps {
   modelName: string;
-  onDownload: (modelId: "220m" | "600m") => void;
+  onDownload: (modelId: Model["id"]) => void;
   onCancel: () => void;
 }
 
 export function ModelDownloadDialog({ modelName, onDownload, onCancel }: ModelDownloadDialogProps) {
-  const { t } = useApp();
+  const { t, models } = useApp();
+  const offered = models.filter((m) => !m.cached);
+  const modelTitle = (id: Model["id"]) => (id === "220m" ? t("models.small") : id === "v2" ? t("models.v2") : t("models.large"));
 
   return (
     <div className="modal-backdrop" onClick={onCancel}>
@@ -22,47 +25,29 @@ export function ModelDownloadDialog({ modelName, onDownload, onCancel }: ModelDo
         </div>
 
         <div style={{ display: "flex", flexDirection: "column", gap: "var(--sp-3)", marginBottom: "var(--sp-4)" }}>
-          <button
-            className="btn btn-soft"
-            style={{ justifyContent: "flex-start", padding: "var(--sp-4)", gap: "var(--sp-4)", textAlign: "left" }}
-            onClick={() => onDownload("220m")}
-          >
-            <span
-              style={{
-                fontFamily: "var(--font-mono)",
-                fontSize: 14,
-                fontWeight: 700,
-                color: "var(--gold-shimmer)",
-                flex: "0 0 auto",
-              }}
+          {offered.map((m) => (
+            <button
+              key={m.id}
+              className="btn btn-soft"
+              style={{ justifyContent: "flex-start", padding: "var(--sp-4)", gap: "var(--sp-4)", textAlign: "left" }}
+              onClick={() => onDownload(m.id)}
             >
-              220M
-            </span>
-            <span style={{ fontWeight: 600, fontSize: 14 }}>
-              {t("modelDialog.download220m")}
-            </span>
-          </button>
-
-          <button
-            className="btn btn-soft"
-            style={{ justifyContent: "flex-start", padding: "var(--sp-4)", gap: "var(--sp-4)", textAlign: "left" }}
-            onClick={() => onDownload("600m")}
-          >
-            <span
-              style={{
-                fontFamily: "var(--font-mono)",
-                fontSize: 14,
-                fontWeight: 700,
-                color: "var(--gold-shimmer)",
-                flex: "0 0 auto",
-              }}
-            >
-              600M
-            </span>
-            <span style={{ fontWeight: 600, fontSize: 14 }}>
-              {t("modelDialog.download600m")}
-            </span>
-          </button>
+              <span
+                style={{
+                  fontFamily: "var(--font-mono)",
+                  fontSize: 14,
+                  fontWeight: 700,
+                  color: "var(--gold-shimmer)",
+                  flex: "0 0 auto",
+                }}
+              >
+                {m.parameters}
+              </span>
+              <span style={{ fontWeight: 600, fontSize: 14 }}>
+                {modelTitle(m.id)}
+              </span>
+            </button>
+          ))}
         </div>
 
         <div style={{ display: "flex", justifyContent: "flex-end" }}>

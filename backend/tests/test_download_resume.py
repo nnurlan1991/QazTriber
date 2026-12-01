@@ -109,7 +109,7 @@ def test_download_fresh_start(tmp_path: Path) -> None:
     # Verify messages include download and completion
     stages = [m[0] for m in report_messages]
     assert any("Подключение к серверу" in s for s in stages)
-    assert any("сохранена на диске" in s for s in stages)
+    assert any("сохранена на диске" in s or "сохранён на диске" in s for s in stages)
 
 
 # ---------------------------------------------------------------------------

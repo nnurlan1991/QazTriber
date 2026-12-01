@@ -51,7 +51,7 @@ export function TopBar({ onOpenDownloadModal }: TopBarProps) {
                 key={m.id}
                 className={active ? "active" : ""}
                 onClick={() => setPrefs({ defaultModel: m.id })}
-                title={m.id === "220m" ? t("models.smallDesc") : t("models.largeDesc")}
+                title={m.id === "220m" ? t("models.smallDesc") : m.id === "v2" ? t("models.v2Desc") : t("models.largeDesc")}
               >
                 <span className={`cache-dot ${m.cached ? "" : "off"}`} />
                 {m.parameters}

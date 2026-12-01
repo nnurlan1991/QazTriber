@@ -69,6 +69,7 @@ const ru: Dict = {
   "lang.kazakh": "Қазақша",
   "lang.russian": "Русский",
   "lang.mixed": "KZ + RU",
+  "lang.auto": "Авто — определить язык",
 
   // Status
   "status.queued": "В очереди",
@@ -161,8 +162,10 @@ const ru: Dict = {
   "models.selected": "Выбрано",
   "models.small": "Быстрая",
   "models.large": "Точная",
+  "models.v2": "Точная v2",
   "models.smallDesc": "Обычные заметки и быстрые черновики",
   "models.largeDesc": "Максимум качества для demanding записей",
+  "models.v2Desc": "Пунктуация, регистр, слова и 21 язык встроены",
   "models.parameters": "параметров",
   "models.storagePath": "Путь к моделям",
   "models.storagePathHint": "Папка, где хранятся файлы моделей на этом устройстве",
@@ -172,6 +175,7 @@ const ru: Dict = {
   "models.pathCopied": "Путь скопирован",
   "models.showPath": "Показать путь",
   "models.downloadProgress": "Загрузка: {percent}%",
+  "session.subtitles": "Скачать субтитры",
 
   // Settings
   "settings.title": "Настройки",
@@ -304,8 +308,10 @@ const ru: Dict = {
   "onboarding.skip": "Пропустить",
   "onboarding.model220m": "Быстрая — 220M (~880 МБ)",
   "onboarding.model600m": "Точная — 600M (~2.3 ГБ)",
+  "onboarding.modelV2": "Точная v2 — 776M (~1.6 ГБ)",
   "onboarding.model220mDesc": "Быстрая обработка — в 3 раза быстрее реального времени. Качество немного ниже, подходит для черновых заметок и быстрых расшифровок.",
   "onboarding.model600mDesc": "Высокая точность распознавания. Идеальна для важных совещаний и документов, где качество критично. Работает медленнее — примерно в реальном времени.",
+  "onboarding.modelV2Desc": "Новое поколение: пунктуация, регистр и слова из коробки, 21 язык. В разы быстрее 600M.",
   "onboarding.selectModel": "Выберите модель для скачивания",
   "onboarding.modelBadgeFast": "Быстрее",
   "onboarding.modelBadgeAccurate": "Точнее",
@@ -401,6 +407,7 @@ const kz: Dict = {
   "lang.kazakh": "Қазақша",
   "lang.russian": "Русский",
   "lang.mixed": "KZ + RU",
+  "lang.auto": "Авто — тілді анықтау",
 
   "status.queued": "Кезекте",
   "status.preparing": "Дайындау",
@@ -489,8 +496,10 @@ const kz: Dict = {
   "models.selected": "Таңдалды",
   "models.small": "Жылдам",
   "models.large": "Дәл",
+  "models.v2": "Дәл v2",
   "models.smallDesc": "Күнделікті жазбалар мен жылдам нобайлар",
   "models.largeDesc": "Күрделі жазбалар үшін максималды сапа",
+  "models.v2Desc": "Пунктуация, регистр, сөздер және 21 тіл ішінде",
   "models.parameters": "параметр",
   "models.storagePath": "Модельдер жолы",
   "models.storagePathHint": "Осы құрылғыда модель файлдары сақталатын қалта",
@@ -500,6 +509,7 @@ const kz: Dict = {
   "models.pathCopied": "Жол көшірілді",
   "models.showPath": "Жолды көрсету",
   "models.downloadProgress": "Жүктеу: {percent}%",
+  "session.subtitles": "Субтитрлерді жүктеу",
 
   "settings.title": "Параметрлер",
   "settings.appearance": "Сыртқы көрініс",
@@ -629,8 +639,10 @@ const kz: Dict = {
   "onboarding.skip": "Өткізу",
   "onboarding.model220m": "Жылдам — 220M (~880 МБ)",
   "onboarding.model600m": "Дәл — 600M (~2.3 ГБ)",
+  "onboarding.modelV2": "Дәл v2 — 776M (~1.6 ГБ)",
   "onboarding.model220mDesc": "Жылдам өңдеу — нақты уақыттан 3 есе жылдамырақ. Сапасы сәл төмен, нобайлар мен жылдам жазбалар үшін жарамды.",
   "onboarding.model600mDesc": "Жоғары тану дәлдігі. Маңызды отырыстар мен құжаттар үшін идеалды. Баялырақ жұмыс істейді — шамамен нақты уақытта.",
+  "onboarding.modelV2Desc": "Жаңа буын: пунктуация, регистр және сөздер дайын күйде, 21 тіл. 600M-нан бірнеше есе жылдам.",
   "onboarding.selectModel": "Жүктеу үшін модельді таңдаңыз",
   "onboarding.modelBadgeFast": "Жылдамырақ",
   "onboarding.modelBadgeAccurate": "Дәлірек",
@@ -681,3 +693,28 @@ export function translate(lang: Lang, key: string, vars?: Record<string, string 
   if (vars) for (const [k, v] of Object.entries(vars)) value = value.replace(new RegExp(`\\{${k}\\}`, "g"), String(v));
   return value;
 }
+
+/** Языки модели v2 (теги = backend V2_LANGUAGES). Названия нативные — перевода не требуют. */
+export const V2_LANGUAGE_NAMES: { id: string; label: string }[] = [
+  { id: "kk", label: "Қазақша" },
+  { id: "ru", label: "Русский" },
+  { id: "en", label: "English" },
+  { id: "ky", label: "Кыргызча" },
+  { id: "uz", label: "Oʻzbekcha" },
+  { id: "be", label: "Беларуская" },
+  { id: "tt", label: "Татарча" },
+  { id: "ba", label: "Башҡортса" },
+  { id: "az", label: "Azərbaycanca" },
+  { id: "tk", label: "Türkmen" },
+  { id: "tg", label: "Тоҷикӣ" },
+  { id: "ka", label: "ქართული" },
+  { id: "hy", label: "Հայերեն" },
+  { id: "fr", label: "Français" },
+  { id: "es", label: "Español" },
+  { id: "de", label: "Deutsch" },
+  { id: "it", label: "Italiano" },
+  { id: "nl", label: "Nederlands" },
+  { id: "pl", label: "Polski" },
+  { id: "pt", label: "Português" },
+  { id: "ro", label: "Română" },
+];

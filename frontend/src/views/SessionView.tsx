@@ -1,12 +1,14 @@
 import { useState, useEffect } from "react";
 import { deleteJob, getResult, getJob, pauseJob, resumeJob, cancelJob, openUrl, saveAndOpenTxt, openFolder, getSessionFiles } from "../api";
+import type { TranscriptionSegment } from "../api";
 import { useApp } from "../store";
 import { Icon } from "../icons";
 import { Modal } from "../components/Modal";
 import { ProgressBar } from "../components/ProgressBar";
 import { StatusBadge } from "../components/StatusBadge";
 import { Waveform } from "../components/Waveform";
-import { formatDate, formatTime, sourceIcon } from "../storage";
+import { formatDate, formatTime, sourceIcon, segmentsToSrt, segmentsToVtt } from "../storage";
+import { V2_LANGUAGE_NAMES } from "../i18n";
 import { notifyJobComplete } from "../notifications";
 
 export function SessionView() {
@@ -15,6 +17,7 @@ export function SessionView() {
   const [editing, setEditing] = useState(false);
   const [nameDraft, setNameDraft] = useState("");
   const [text, setText] = useState<string | null>(null);
+  const [segments, setSegments] = useState<TranscriptionSegment[] | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [copied, setCopied] = useState(false);
   const [showAudioPlayer, setShowAudioPlayer] = useState(false);
@@ -68,6 +71,7 @@ export function SessionView() {
                 durationMs: r.duration_seconds != null ? Math.round(r.duration_seconds * 1000) : null,
               });
               setText(r.text);
+              setSegments(r.segments ?? null);
             }
           } catch { /* result not ready yet */ }
           return;
@@ -119,6 +123,7 @@ export function SessionView() {
     try {
       const r = await getResult(session.id);
       setText(r.text);
+      setSegments(r.segments ?? null);
       patchSession(session.id, { status: "completed", transcript: r.text, transcriptPreview: r.text.slice(0, 120), durationMs: r.duration_seconds != null ? Math.round(r.duration_seconds * 1000) : null });
     } catch { /* job may be gone after backend restart */ }
   }
@@ -148,6 +153,20 @@ export function SessionView() {
     const baseName = (session.displayName || session.originalFilename || session.id.slice(-8))
       .replace(/\.[^.]+$/, ""); // strip extension if present
     await saveAndOpenTxt(text, baseName);
+  }
+
+  async function downloadSubtitles(kind: "srt" | "vtt") {
+    if (!segments || !session) return;
+    const baseName = (session.displayName || session.originalFilename || session.id.slice(-8))
+      .replace(/\.[^.]+$/, "");
+    const content = kind === "srt" ? segmentsToSrt(segments) : segmentsToVtt(segments);
+    await saveAndOpenTxt(content, `${baseName}.${kind}`);
+  }
+
+  // kazakh/russian/mixed/auto — переведённые ключи; теги v2 — нативные названия
+  function languageDisplay(id: string): string {
+    if (["kazakh", "russian", "mixed", "auto"].includes(id)) return t(`lang.${id}`);
+    return V2_LANGUAGE_NAMES.find((l) => l.id === id)?.label ?? id;
   }
 
   async function handleListenAudio() {
@@ -313,7 +332,7 @@ export function SessionView() {
           <div className="meta-row"><span className="meta-key">{t("session.duration")}</span><span className="meta-val">{session.durationMs ? formatTime(session.durationMs / 1000) : "—"}</span></div>
           <div className="meta-row"><span className="meta-key">{t("session.source")}</span><span className="meta-val">{t(`source.${session.sourceType}`)}</span></div>
           <div className="meta-row"><span className="meta-key">{t("session.model")}</span><span className="meta-val">{session.modelUsed.toUpperCase()}</span></div>
-          <div className="meta-row"><span className="meta-key">{t("home.language")}</span><span className="meta-val">{t(`lang.${session.expectedLanguage}`)}</span></div>
+          <div className="meta-row"><span className="meta-key">{t("home.language")}</span><span className="meta-val">{languageDisplay(session.expectedLanguage)}</span></div>
           <div className="meta-row"><span className="meta-key">{t("session.status")}</span><StatusBadge status={session.status} /></div>
         </div>
         {session.durationMs && (
@@ -380,6 +399,12 @@ export function SessionView() {
           <div className="row-flex gap-2">
             <button className="btn btn-soft sm" onClick={copyText} disabled={!text}><Icon name={copied ? "check" : "content_copy"} size={16} />{copied ? t("session.copied") : t("session.copy")}</button>
             <button className="btn btn-soft sm" onClick={handleGemini} disabled={!text} title={t("session.geminiHint")}><Icon name="bolt" size={16} />{t("session.gemini")}</button>
+            {segments && segments.length > 0 && (
+              <>
+                <button className="btn btn-soft sm" onClick={() => downloadSubtitles("srt")} disabled={!text} title={t("session.subtitles")}><Icon name="subtitles" size={16} />SRT</button>
+                <button className="btn btn-soft sm" onClick={() => downloadSubtitles("vtt")} disabled={!text} title={t("session.subtitles")}><Icon name="subtitles" size={16} />VTT</button>
+              </>
+            )}
             <button className="btn btn-ghost sm" onClick={handleDownloadTxt} disabled={!text}><Icon name="download" size={16} />{t("session.download")}</button>
           </div>
         </div>

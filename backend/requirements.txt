@@ -7,6 +7,6 @@ imageio-ffmpeg>=0.6,<1.0
 numpy>=2.0,<3.0
 torch>=2.6
 torchaudio>=2.6
-gigaam @ git+https://github.com/salute-developers/GigaAM.git
+gigaam @ git+https://github.com/salute-developers/GigaAM.git@e9bbf2e773eedd217c6f0d3b89b9728c41332b7d
 transformers>=4.46,<5.0
 pytest>=8.0,<9.0

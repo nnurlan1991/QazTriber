@@ -10,6 +10,7 @@ import type { Model, ModelDownloadStatus } from "../api";
 const MODEL_SIZE_HINT: Record<Model["id"], string> = {
   "220m": "~880 МБ",
   "600m": "~2.3 ГБ",
+  "v2": "~1.6 ГБ",
 };
 
 export function ModelsView() {
@@ -180,9 +181,9 @@ export function ModelsView() {
                   {statusLabel}
                 </span>
               </div>
-              <h2 className="h2 mt-2">{m.id === "220m" ? t("models.small") : t("models.large")}</h2>
+              <h2 className="h2 mt-2">{m.id === "220m" ? t("models.small") : m.id === "v2" ? t("models.v2") : t("models.large")}</h2>
               <p className="faint mt-2" style={{ fontSize: 13 }}>
-                {m.id === "220m" ? t("models.smallDesc") : t("models.largeDesc")}
+                {m.id === "220m" ? t("models.smallDesc") : m.id === "v2" ? t("models.v2Desc") : t("models.largeDesc")}
               </p>
 
               {/* Progress bar in-card when downloading */}

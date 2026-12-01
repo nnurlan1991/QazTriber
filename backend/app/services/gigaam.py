@@ -19,6 +19,7 @@ import torch
 logger = logging.getLogger(__name__)
 
 from .audio import ffmpeg_executable, merge_chunk_texts, split_wav, split_wav_arrays
+from .cpu_tuning import apply_torch_threads, batch_size as cpu_batch_size
 
 MODEL_DOWNLOAD_BASE = "https://qaztribber.aidi-lab.kz/models/desktop"
 
@@ -47,7 +48,62 @@ MODELS: dict[str, ModelDefinition] = {
         parameters="600M",
         description="Максимальная точность; требует больше памяти и времени загрузки.",
     ),
+    "v2": ModelDefinition(
+        id="v2",
+        title="Точная v2 (large-v.2) — 776M",
+        gigaam_name="multilingual_v2_rnnt",
+        parameters="776M",
+        description="Новое поколение GigaAM-Multilingual-v2: пунктуация и регистр встроены, 21 язык, VAD-сегментация, пословные таймкоды.",
+    ),
 }
+
+# Языки language-conditioning GigaAM-Multilingual-v2 (порядок из config.json модели).
+V2_LANGUAGES: tuple[str, ...] = (
+    "ru", "en", "kk", "ky", "uz", "be", "fr", "es", "ba", "ka", "hy",
+    "ro", "tk", "az", "tg", "de", "it", "nl", "pl", "pt", "tt",
+)
+
+# Значения старого API (кнопки kazakh/russian/mixed в UI, настройки Rust-диктовки),
+# которые имеют смысл и для v2.
+_V2_LANGUAGE_ALIASES: dict[str, str | None] = {
+    "mixed": None,
+    "auto": None,
+    "kazakh": "kk",
+    "russian": "ru",
+}
+
+OLD_LANGUAGES: frozenset[str] = frozenset({"kazakh", "russian", "mixed"})
+
+
+def v2_language_tag(language: str | None) -> str | None:
+    """Значение старого API ('mixed'/'kazakh'/...) → тег conditioning v2; теги v2 проходят как есть.
+
+    Неизвестный тег безопасно маппится в авто-режим (None): модель с unknown_policy='raise'
+    иначе уронила бы транскрипцию.
+    """
+    if not language:
+        return None
+    if language in _V2_LANGUAGE_ALIASES:
+        return _V2_LANGUAGE_ALIASES[language]
+    return language if language in V2_LANGUAGES else None
+
+
+def is_supported_language(model_id: str, language: str | None) -> bool:
+    """Валидация expected_language для модели: старые значения для 220m/600m, старые + теги v2 для v2."""
+    if not language:
+        return True
+    if model_id == "v2":
+        return language in OLD_LANGUAGES or language in V2_LANGUAGES
+    return language in OLD_LANGUAGES
+
+
+# Токенизаторы двух голов и нативный VAD скачиваются вместе с ckpt v2
+# (имена ровно те, что ожидает gigaam._resolve_dual_tokenizers / load_model("vad")).
+_V2_EXTRA_FILES: tuple[str, ...] = (
+    "multilingual_v2_rnnt_raw_tokenizer.model",
+    "multilingual_v2_rnnt_e2e_tokenizer.model",
+    "vad.ckpt",
+)
 
 
 class ModelPreloadManager:
@@ -245,6 +301,7 @@ class GigaAMService:
         self._model = None
         self._active_model_id: str | None = None
         self._lock = threading.RLock()
+        apply_torch_threads()
 
     @staticmethod
     def device() -> str:
@@ -288,7 +345,7 @@ class GigaAMService:
 
     def model_path(self, model_id: str) -> Path:
         if model_id not in MODELS:
-            raise ValueError("Допустимы только модели 220M и 600M.")
+            raise ValueError("Допустимы только модели 220M, 600M и v2.")
         return self.models_dir / f"{MODELS[model_id].gigaam_name}.ckpt"
 
     def model_info(self, model_id: str) -> dict[str, object]:
@@ -311,31 +368,189 @@ class GigaAMService:
                 digest.update(chunk)
         return digest.hexdigest()
 
+    def _model_files(self, model_id: str) -> list[tuple[str, str | None]]:
+        """Файлы модели: (имя файла, ожидаемый md5 или None — не проверяем)."""
+        import gigaam
+
+        name = MODELS[model_id].gigaam_name
+        files: list[tuple[str, str | None]] = [(f"{name}.ckpt", gigaam._MODEL_HASHES.get(name))]
+        if model_id == "v2":
+            files.extend(
+                (extra, gigaam._MODEL_HASHES.get("vad") if extra == "vad.ckpt" else None)
+                for extra in _V2_EXTRA_FILES
+            )
+        return files
+
+    def _download_one(
+        self,
+        target: Path,
+        name: str,
+        expected_hash: str | None,
+        parameters: str,
+        report: Callable[[str, float], None],
+        cancelled: Callable[[], bool] | None,
+    ) -> None:
+        """Скачивает один файл модели с прогрессом, докачкой и атомарной заменой."""
+        if target.exists():
+            target.unlink()
+        temporary = target.with_name(target.name + ".part")
+        url = f"{MODEL_DOWNLOAD_BASE}/{name}"
+
+        # Check for existing partial file for resume
+        existing_size = 0
+        if temporary.is_file():
+            existing_size = temporary.stat().st_size
+            if existing_size > 0:
+                logger.info(
+                    "Found partial download of %s: %s, attempting resume",
+                    name,
+                    self._format_bytes(existing_size),
+                )
+                report(
+                    f"Возобновление загрузки {parameters} ({name}) "
+                    f"с {self._format_bytes(existing_size)}…",
+                    0.0,
+                )
+            else:
+                temporary.unlink(missing_ok=True)
+        else:
+            report(f"Подключение к серверу для загрузки {parameters} ({name})…", 0.0)
+
+        try:
+            # Build request with Range header if resuming
+            headers: dict[str, str] = {}
+            mode = "wb"
+            if existing_size > 0:
+                headers["Range"] = f"bytes={existing_size}-"
+                mode = "ab"
+
+            request = urllib.request.Request(url, headers=headers)
+
+            with urllib.request.urlopen(request, timeout=30) as response:
+                status_code = response.getcode()
+
+                # Check if server supports Range
+                if existing_size > 0 and status_code == 200:
+                    # Server doesn't support Range — start fresh
+                    logger.info(
+                        "Server doesn't support Range for %s, starting fresh download",
+                        name,
+                    )
+                    existing_size = 0
+                    mode = "wb"
+                    report(
+                        "Сервер не поддерживает возобновление. Начинаем загрузку заново…",
+                        0.0,
+                    )
+                elif existing_size > 0 and status_code == 206:
+                    logger.info(
+                        "Server supports Range, resuming %s from byte %d",
+                        name,
+                        existing_size,
+                    )
+
+                # Determine total size
+                content_length = int(response.headers.get("Content-Length", "0"))
+                content_range = response.headers.get("Content-Range", "")
+
+                if content_range and "/" in content_range:
+                    # Format: "bytes start-end/total"
+                    total = int(content_range.split("/")[1])
+                elif existing_size > 0 and status_code == 206:
+                    total = existing_size + content_length
+                else:
+                    total = content_length
+
+                received = existing_size
+
+                with temporary.open(mode) as output:
+                    while chunk := response.read(1024 * 1024):
+                        if cancelled and cancelled():
+                            logger.info(
+                                "Download of %s cancelled by user",
+                                name,
+                            )
+                            raise InterruptedError("Загрузка отменена пользователем")
+                        output.write(chunk)
+                        received += len(chunk)
+                        if total:
+                            fraction = min(received / total, 0.99)
+                            report(
+                                f"Скачивание {parameters}: {name} — "
+                                f"{self._format_bytes(received)} / {self._format_bytes(total)}",
+                                fraction,
+                            )
+                        else:
+                            report(
+                                f"Скачивание {parameters}: {name} — {self._format_bytes(received)}",
+                                0.0,
+                            )
+
+            if expected_hash is not None:
+                report(f"Проверка файла {name}…", 0.995)
+                if self._checksum(temporary) != expected_hash:
+                    temporary.unlink(missing_ok=True)  # Corrupted — delete
+                    raise RuntimeError("контрольная сумма не совпала; файл не сохранён")
+
+            os.replace(temporary, target)
+            logger.info("Download of %s completed successfully", name)
+
+        except InterruptedError:
+            raise
+        except socket.timeout as error:
+            logger.error(
+                "Download timeout for %s: %s. Partial file preserved at %s",
+                name,
+                error,
+                temporary,
+            )
+            raise RuntimeError(
+                f"Таймаут загрузки {parameters} ({name}): {error}"
+            ) from error
+        except Exception as error:
+            if "контрольная сумма" in str(error):
+                raise  # Checksum failure already handled above
+            logger.error(
+                "Download failed for %s: %s. Partial file preserved at %s",
+                name,
+                error,
+                temporary,
+            )
+            raise RuntimeError(
+                f"Не удалось скачать {parameters} ({name}): {error}"
+            ) from error
+
+        report(f"Файл {name} сохранён на диске.", 1.0)
+
     def ensure_download(
         self,
         model_id: str,
         report: Callable[[str, float], None],
         cancelled: Callable[[], bool] | None = None,
     ) -> None:
-        """Скачивает checkpoint с прогрессом и атомарно сохраняет его на диск."""
+        """Скачивает файлы модели (ckpt, токенизаторы, VAD) с прогрессом и атомарным сохранением."""
         if model_id not in MODELS:
-            raise ValueError("Допустимы только модели 220M и 600M.")
+            raise ValueError("Допустимы только модели 220M, 600M и v2.")
         with self._lock:
             definition = MODELS[model_id]
-            target = self.model_path(model_id)
             self.models_dir.mkdir(parents=True, exist_ok=True)
 
-            import gigaam
+            import gigaam  # noqa: F401 — нужен для _MODEL_HASHES в _model_files
 
-            expected_hash = gigaam._MODEL_HASHES[definition.gigaam_name]
-            if target.is_file() and self._checksum(target) == expected_hash:
+            files = self._model_files(model_id)
+
+            def cached(name: str, expected_hash: str | None) -> bool:
+                path = self.models_dir / name
+                return path.is_file() and (
+                    expected_hash is None or self._checksum(path) == expected_hash
+                )
+
+            if all(cached(name, expected) for name, expected in files):
                 report(f"Модель {definition.parameters} уже сохранена на диске.", 1.0)
                 return
-            if target.exists():
-                target.unlink()
 
-            # Check disk space before download (only runs when model is NOT cached)
-            model_size_bytes = 2_500_000_000  # Conservative estimate: 2.5GB (largest model is 600M at ~2.3GB)
+            # Check disk space before download (only runs when something is missing)
+            model_size_bytes = 2_500_000_000  # Conservative estimate: 2.5GB (largest single item is 600M ckpt at ~2.3GB)
             try:
                 disk_usage = shutil.disk_usage(str(self.models_dir))
                 if disk_usage.free < model_size_bytes * 2:  # Require 2x model size for safety
@@ -349,133 +564,26 @@ class GigaAMService:
             except Exception:
                 # If disk check fails, proceed with download (don't block on check failure)
                 pass
-            temporary = target.with_suffix(".ckpt.part")
-            url = f"{MODEL_DOWNLOAD_BASE}/{definition.gigaam_name}.ckpt"
 
-            # Check for existing partial file for resume
-            existing_size = 0
-            if temporary.is_file():
-                existing_size = temporary.stat().st_size
-                if existing_size > 0:
-                    logger.info(
-                        "Found partial download of %s: %s, attempting resume",
-                        definition.parameters,
-                        self._format_bytes(existing_size),
-                    )
-                    report(
-                        f"Возобновление загрузки {definition.parameters} "
-                        f"с {self._format_bytes(existing_size)}…",
-                        0.0,
-                    )
-                else:
-                    temporary.unlink(missing_ok=True)
-            else:
-                report(f"Подключение к серверу для загрузки модели {definition.parameters}…", 0.0)
+            files_count = len(files)
+            for index, (name, expected_hash) in enumerate(files):
+                if cancelled is not None and cancelled():
+                    raise InterruptedError("Загрузка отменена пользователем")
+                if cached(name, expected_hash):
+                    continue
+                base = index / files_count
 
-            try:
-                # Build request with Range header if resuming
-                headers: dict[str, str] = {}
-                mode = "wb"
-                if existing_size > 0:
-                    headers["Range"] = f"bytes={existing_size}-"
-                    mode = "ab"
+                def report_file(stage: str, fraction: float, base: float = base) -> None:
+                    report(stage, min(0.99, base + fraction / files_count))
 
-                request = urllib.request.Request(url, headers=headers)
-
-                with urllib.request.urlopen(request, timeout=30) as response:
-                    status_code = response.getcode()
-
-                    # Check if server supports Range
-                    if existing_size > 0 and status_code == 200:
-                        # Server doesn't support Range — start fresh
-                        logger.info(
-                            "Server doesn't support Range for %s, starting fresh download",
-                            definition.parameters,
-                        )
-                        existing_size = 0
-                        mode = "wb"
-                        report(
-                            "Сервер не поддерживает возобновление. Начинаем загрузку заново…",
-                            0.0,
-                        )
-                    elif existing_size > 0 and status_code == 206:
-                        logger.info(
-                            "Server supports Range, resuming %s from byte %d",
-                            definition.parameters,
-                            existing_size,
-                        )
-
-                    # Determine total size
-                    content_length = int(response.headers.get("Content-Length", "0"))
-                    content_range = response.headers.get("Content-Range", "")
-
-                    if content_range and "/" in content_range:
-                        # Format: "bytes start-end/total"
-                        total = int(content_range.split("/")[1])
-                    elif existing_size > 0 and status_code == 206:
-                        total = existing_size + content_length
-                    else:
-                        total = content_length
-
-                    received = existing_size
-
-                    with temporary.open(mode) as output:
-                        while chunk := response.read(1024 * 1024):
-                            if cancelled and cancelled():
-                                logger.info(
-                                    "Download of %s cancelled by user",
-                                    definition.parameters,
-                                )
-                                raise InterruptedError("Загрузка отменена пользователем")
-                            output.write(chunk)
-                            received += len(chunk)
-                            if total:
-                                fraction = min(received / total, 0.99)
-                                report(
-                                    f"Скачивание {definition.parameters}: "
-                                    f"{self._format_bytes(received)} / {self._format_bytes(total)}",
-                                    fraction,
-                                )
-                            else:
-                                report(
-                                    f"Скачивание {definition.parameters}: {self._format_bytes(received)}",
-                                    0.0,
-                                )
-
-                report(f"Проверка файла модели {definition.parameters}…", 0.995)
-                if self._checksum(temporary) != expected_hash:
-                    temporary.unlink(missing_ok=True)  # Corrupted — delete
-                    raise RuntimeError("контрольная сумма не совпала; файл не сохранён")
-
-                os.replace(temporary, target)
-                logger.info("Download of %s completed successfully", definition.parameters)
-
-            except InterruptedError:
-                raise
-            except socket.timeout as error:
-                logger.error(
-                    "Download timeout for %s: %s. Partial file preserved at %s",
+                self._download_one(
+                    self.models_dir / name,
+                    name,
+                    expected_hash,
                     definition.parameters,
-                    error,
-                    temporary,
+                    report_file,
+                    cancelled,
                 )
-                raise RuntimeError(
-                    f"Таймаут загрузки модели {definition.parameters}: {error}"
-                ) from error
-            except Exception as error:
-                if "контрольная сумма" in str(error):
-                    raise  # Checksum failure already handled above
-                logger.error(
-                    "Download failed for %s: %s. Partial file preserved at %s",
-                    definition.parameters,
-                    error,
-                    temporary,
-                )
-                raise RuntimeError(
-                    f"Не удалось скачать модель {definition.parameters}: {error}"
-                ) from error
-
-            report(f"Модель {definition.parameters} сохранена на диске.", 1.0)
 
     def delete(self, model_id: str) -> None:
         """Удаляет сохранённую модель и освобождает занятую ею память, если нужно."""
@@ -484,6 +592,10 @@ class GigaAMService:
                 self.unload()
             self.model_path(model_id).unlink(missing_ok=True)
             self.model_path(model_id).with_suffix(".ckpt.part").unlink(missing_ok=True)
+            if model_id == "v2":
+                for name in _V2_EXTRA_FILES:
+                    (self.models_dir / name).unlink(missing_ok=True)
+                    (self.models_dir / (name + ".part")).unlink(missing_ok=True)
 
     def unload(self) -> None:
         self._model = None
@@ -499,7 +611,7 @@ class GigaAMService:
 
     def load(self, model_id: str, report: Callable[[str, float], None]) -> None:
         if model_id not in MODELS:
-            raise ValueError("Допустимы только модели 220M и 600M.")
+            raise ValueError("Допустимы только модели 220M, 600M и v2.")
         with self._lock:
             if self._active_model_id == model_id and self._model is not None:
                 return
@@ -532,8 +644,18 @@ class GigaAMService:
         chunks_dir: Path,
         report: Callable[[str, float], None],
         cancelled: Callable[[], bool],
+        language: str | None = None,
+        head: str | None = None,
+        segments_out: list[dict] | None = None,
     ) -> str:
+        """Расшифровывает WAV. Для v2: language — тег conditioning (None = авто), head — 'e2e'|'raw',
+        segments_out — сюда складываются сегменты с пословными таймкодами (если передан список)."""
         self.load(model_id, report)
+        if model_id == "v2":
+            return self._transcribe_v2(
+                wav_path, report, cancelled,
+                v2_language_tag(language), head or "e2e", segments_out,
+            )
         chunks = split_wav_arrays(wav_path)
         total_chunks = len(chunks)
         if total_chunks == 0:
@@ -545,7 +667,7 @@ class GigaAMService:
         if device in {"mps", "cuda"}:
             batch_size = 8 if model_id == "220m" else 4
         else:
-            batch_size = 4
+            batch_size = cpu_batch_size(model_id) or 4
 
         texts: list[str] = []
         for batch_start in range(0, total_chunks, batch_size):
@@ -577,3 +699,86 @@ class GigaAMService:
 
         report("Объединение результата…", 0.97)
         return merge_chunk_texts(texts)
+
+    def _transcribe_v2(
+        self,
+        wav_path: Path,
+        report: Callable[[str, float], None],
+        cancelled: Callable[[], bool],
+        language_tag: str | None,
+        head: str,
+        segments_out: list[dict] | None,
+    ) -> str:
+        """GigaAM-Multilingual-v2 (dual-head RNNT): нативная VAD-сегментация + батч-декод.
+
+        Повторяет логику gigaam.transcribe_longform, но с прогрессом, отменой
+        между батчами и сбором пословных таймкодов (абсолютные секунды от начала файла).
+        """
+        import torch
+        from torch.utils.data import DataLoader
+
+        from gigaam.model import AudioDataset
+        from gigaam.preprocess import SAMPLE_RATE
+        from gigaam.vad_utils import segment_audio_file
+
+        device = self.device()
+        report("Поиск речи (VAD)…", 0.31)
+        vad_path = self.models_dir / "vad.ckpt"
+        segments, boundaries = segment_audio_file(
+            str(wav_path),
+            SAMPLE_RATE,
+            device=torch.device(device),
+            vad_model_path=str(vad_path) if vad_path.is_file() else None,
+        )
+        if not segments:
+            report("Речь не найдена.", 0.97)
+            if segments_out is not None:
+                segments_out.clear()
+            return ""
+
+        batch_size = 4 if device in {"mps", "cuda"} else (cpu_batch_size("600m") or 4)
+        want_words = segments_out is not None
+        texts: list[str] = []
+        dataset = AudioDataset(segments, tokenizer=None)
+        loader = DataLoader(
+            dataset,
+            batch_size=batch_size,
+            shuffle=False,
+            collate_fn=AudioDataset.collate,
+        )
+        done = 0
+        for wav_pad, wav_lens in loader:
+            if cancelled():
+                raise InterruptedError("Задача отменена пользователем.")
+            with self._lock:
+                if self._model is None:
+                    # Гонка с выгрузкой модели (выключение диктовки) между батчами.
+                    self.load("v2", report)
+                    assert self._model is not None
+                with torch.inference_mode():
+                    encoded, encoded_len = self._model.forward(wav_pad.to(device), wav_lens.to(device), language_tag)
+                    decoded = self._model._decode(encoded, encoded_len, wav_lens.to(device), word_timestamps=want_words)
+            for offset, (text, words) in enumerate(decoded[head]):
+                index = done + offset
+                seg_start, seg_end = boundaries[index]
+                clean = str(text).strip()
+                texts.append(clean)
+                if want_words and segments_out is not None:
+                    segments_out.append({
+                        "start": round(float(seg_start), 3),
+                        "end": round(float(seg_end), 3),
+                        "text": clean,
+                        "words": [
+                            {
+                                "text": w.text,
+                                "start": round(float(w.start) + float(seg_start), 3),
+                                "end": round(float(w.end) + float(seg_start), 3),
+                            }
+                            for w in (words or [])
+                        ],
+                    })
+            done += wav_pad.shape[0]
+            report(f"Распознавание фрагментов {done}/{len(segments)}…", 0.3 + 0.65 * done / len(segments))
+
+        report("Объединение результата…", 0.97)
+        return "\n".join(t for t in texts if t)

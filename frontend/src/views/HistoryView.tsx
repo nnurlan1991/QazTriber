@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
 import { cancelJob, createJob, deleteJob, pauseJob, resumeJob } from "../api";
+import type { Model } from "../api";
 import { useApp } from "../store";
 import { Icon } from "../icons";
 import { Modal } from "../components/Modal";
 import { StatusBadge } from "../components/StatusBadge";
 import { formatDate, sourceIcon } from "../storage";
+import { V2_LANGUAGE_NAMES } from "../i18n";
 
 const ACTIVE_STATUSES = ["queued", "preparing", "loading_model", "transcribing", "paused"];
 
@@ -113,7 +115,7 @@ export function HistoryView() {
       if (!response.ok) throw new Error(t("history.retryFailed"));
       const blob = await response.blob();
       const file = new File([blob], filename || `retry-${id}.wav`, { type: blob.type || "audio/wav" });
-      const newJob = await createJob(file, model as "220m" | "600m", language as "kazakh" | "russian" | "mixed", 0, 0);
+      const newJob = await createJob(file, model as Model["id"], language, 0, 0);
       navigate("session", newJob.id);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : t("error.create"));
@@ -283,7 +285,7 @@ export function HistoryView() {
           <p>{t("history.retryConfirmText")}</p>
           <div style={{ marginTop: "var(--sp-3)", padding: "var(--sp-3)", background: "var(--overlay-bg)", borderRadius: "var(--r-sm)", fontSize: 13 }}>
             <div><strong>{t("session.model")}:</strong> {retryConfirm.model.toUpperCase()}</div>
-            <div><strong>{t("home.language")}:</strong> {t(`lang.${retryConfirm.language}`)}</div>
+            <div><strong>{t("home.language")}:</strong> {["kazakh", "russian", "mixed", "auto"].includes(retryConfirm.language) ? t(`lang.${retryConfirm.language}`) : V2_LANGUAGE_NAMES.find((l) => l.id === retryConfirm.language)?.label ?? retryConfirm.language}</div>
             {retryConfirm.filename && <div><strong>{t("session.source")}:</strong> {retryConfirm.filename}</div>}
           </div>
         </Modal>

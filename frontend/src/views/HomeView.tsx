@@ -7,6 +7,7 @@ import { StatusBadge } from "../components/StatusBadge";
 import { ModelDownloadDialog } from "../components/ModelDownloadDialog";
 import { ModelLoadWarning } from "../components/ModelLoadWarning";
 import { formatTime, sourceIcon, type SourceType } from "../storage";
+import { V2_LANGUAGE_NAMES } from "../i18n";
 import { notifyJobComplete, requestNotificationPermission } from "../notifications";
 import type { Job, Model } from "../api";
 
@@ -16,7 +17,7 @@ export function HomeView() {
   const { t, models, preload, prefs, sessions, upsertSession, patchSession, navigate, setError, error, systemInfo, pendingRerun, setPendingRerun } = useApp();
 
   const [selectedModel, setSelectedModel] = useState<Model["id"]>(prefs.defaultModel);
-  const [expectedLanguage, setExpectedLanguage] = useState<Job["expected_language"]>("mixed");
+  const [expectedLanguage, setExpectedLanguage] = useState<string>("mixed");
   const [file, setFile] = useState<File | null>(null);
   const [audioUrl, setAudioUrl] = useState<string | null>(null);
   const [duration, setDuration] = useState(0);
@@ -40,6 +41,13 @@ export function HomeView() {
 
   // Sync from TopBar model toggle
   useEffect(() => { setSelectedModel(prefs.defaultModel); }, [prefs.defaultModel]);
+
+  // Старым моделям валидны только kazakh/russian/mixed; если пришли из v2 с ISO-тегом — сбрасываем.
+  useEffect(() => {
+    if (selectedModel !== "v2" && !["kazakh", "russian", "mixed"].includes(expectedLanguage)) {
+      setExpectedLanguage("mixed");
+    }
+  }, [selectedModel, expectedLanguage]);
 
   useEffect(() => {
     if (!job || terminalStatuses.has(job.status)) return;
@@ -93,7 +101,7 @@ export function HomeView() {
     cancelRequestedRef.current = false;
     setSourceType(stype);
     setSelectedModel(model as Model["id"]);
-    setExpectedLanguage(lang as Job["expected_language"]);
+    setExpectedLanguage(lang);
     // Clear the pending state so it doesn't re-trigger
     setPendingRerun(null);
   }, [pendingRerun, audioUrl, setPendingRerun, setError]);
@@ -278,7 +286,7 @@ export function HomeView() {
   // ETA: estimated processing time based on audio duration × device speed multiplier
   const etaSeconds = useMemo(() => {
     if (!duration || !systemInfo) return 0;
-    const multiplier = selectedModel === "220m" ? systemInfo.speed_multiplier_220m : systemInfo.speed_multiplier_600m;
+    const multiplier = selectedModel === "220m" ? systemInfo.speed_multiplier_220m : selectedModel === "600m" ? systemInfo.speed_multiplier_600m : systemInfo.speed_multiplier_v2;
     return Math.ceil(duration * multiplier);
   }, [duration, systemInfo, selectedModel]);
   const etaText = etaSeconds > 0;
@@ -354,11 +362,26 @@ export function HomeView() {
         <div className="hero-zone hero-zone-b">
           <div className="toolbar-row">
             <span className="eyebrow" style={{ marginRight: 2 }}>{t("home.language")}</span>
-            <div className="segmented">
-              <button className={expectedLanguage === "kazakh" ? "active" : ""} onClick={() => setExpectedLanguage("kazakh")} disabled={busy}>{t("lang.kazakh")}</button>
-              <button className={expectedLanguage === "russian" ? "active" : ""} onClick={() => setExpectedLanguage("russian")} disabled={busy}>{t("lang.russian")}</button>
-              <button className={expectedLanguage === "mixed" ? "active" : ""} onClick={() => setExpectedLanguage("mixed")} disabled={busy}>{t("lang.mixed")}</button>
-            </div>
+            {selectedModel === "v2" ? (
+              <select
+                className="input sm"
+                value={expectedLanguage === "kazakh" ? "kk" : expectedLanguage === "russian" ? "ru" : ["kazakh", "russian", "mixed"].includes(expectedLanguage) ? "auto" : expectedLanguage}
+                disabled={busy}
+                onChange={(e) => setExpectedLanguage(e.target.value)}
+                style={{ minWidth: 180 }}
+              >
+                <option value="auto">{t("lang.auto")}</option>
+                {V2_LANGUAGE_NAMES.map((l) => (
+                  <option key={l.id} value={l.id}>{l.label}</option>
+                ))}
+              </select>
+            ) : (
+              <div className="segmented">
+                <button className={expectedLanguage === "kazakh" ? "active" : ""} onClick={() => setExpectedLanguage("kazakh")} disabled={busy}>{t("lang.kazakh")}</button>
+                <button className={expectedLanguage === "russian" ? "active" : ""} onClick={() => setExpectedLanguage("russian")} disabled={busy}>{t("lang.russian")}</button>
+                <button className={expectedLanguage === "mixed" ? "active" : ""} onClick={() => setExpectedLanguage("mixed")} disabled={busy}>{t("lang.mixed")}</button>
+              </div>
+            )}
           </div>
         </div>
 

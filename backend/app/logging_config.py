@@ -2,8 +2,24 @@ from __future__ import annotations
 
 import logging
 import os
+import sys
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
+
+
+class _WinResetFilter(logging.Filter):
+    """Windows-only: гасит безвредный шум asyncio от ProactorEventLoop.
+
+    Когда клиент (Tauri WebView) рвёт TCP-соединение, ``_call_connection_lost``
+    бросает ``ConnectionResetError: [WinError 10054]`` на уже закрытом сокете и
+    asyncio пишет это как ERROR. См. https://bugs.python.org/issue39010.
+    """
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        exc = record.exc_info
+        if exc and isinstance(exc[1], ConnectionResetError):
+            return False
+        return True
 
 
 def init_logging(data_dir: Path) -> None:
@@ -31,3 +47,6 @@ def init_logging(data_dir: Path) -> None:
     )
 
     logging.basicConfig(level=level, handlers=[handler], force=True)
+
+    if sys.platform == "win32":
+        logging.getLogger("asyncio").addFilter(_WinResetFilter())

@@ -16,7 +16,7 @@ class FakeGigaAM:
     def __init__(self) -> None:
         self.report_calls: list[tuple[str, float]] = []
 
-    def transcribe(self, model, wav_path, chunks_dir, report, cancelled):
+    def transcribe(self, model, wav_path, chunks_dir, report, cancelled, **kwargs):
         assert not cancelled()
         report("Скачивание модели…", 0.22)
         report("Загрузка модели 220M в память…", 0.30)
@@ -28,7 +28,7 @@ class FakeGigaAM:
 class BlockingGigaAM:
     """Simulates a stuck transcription — no progress, waits for cancellation."""
 
-    def transcribe(self, model, wav_path, chunks_dir, report, cancelled):
+    def transcribe(self, model, wav_path, chunks_dir, report, cancelled, **kwargs):
         # Report initial progress once (sets last_progress_time in Job)
         report("Загрузка модели 220M в память…", 0.30)
         # Simulate a single chunk iteration that checks cancelled
