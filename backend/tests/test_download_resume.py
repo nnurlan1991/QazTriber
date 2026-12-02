@@ -232,6 +232,7 @@ def test_download_timeout_preserves_partial(tmp_path: Path) -> None:
     fake_gigaam = _fake_gigaam_module(model_name, "fake-hash")
 
     with patch.object(urllib.request, "urlopen") as mock_urlopen, \
+         patch("time.sleep"), \
          patch.dict(sys.modules, {"gigaam": fake_gigaam}):
 
         # Simulate timeout during read
@@ -330,3 +331,49 @@ def _write_bytes(path: Path, data: bytes) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(data)
     return path
+
+
+# ---------------------------------------------------------------------------
+# Test 7: сетевой сбой — автоповтор со сменой зеркала (CDN -> наш сервер)
+# ---------------------------------------------------------------------------
+
+def test_download_retry_switches_mirror(tmp_path: Path) -> None:
+    models_dir = tmp_path / "models"
+    models_dir.mkdir(parents=True, exist_ok=True)
+    service = GigaAMService(models_dir)
+
+    model_name = MODELS["220m"].gigaam_name
+    target = models_dir / f"{model_name}.ckpt"
+
+    fake_data = b"fake-model-content" * 100
+    expected_hash = service._checksum(
+        _write_bytes(target.with_suffix(".ckpt.part"), fake_data)
+    )
+    target.with_suffix(".ckpt.part").unlink(missing_ok=True)
+
+    fake_gigaam = _fake_gigaam_module(model_name, expected_hash)
+
+    def flaky_urlopen(request: object, *args: object, **kwargs: object) -> FakeResponse:
+        flaky_urlopen.calls += 1  # type: ignore[attr-defined]
+        if flaky_urlopen.calls == 1:
+            raise ConnectionError("connection reset")
+        return FakeResponse(data=fake_data, status_code=200)
+    flaky_urlopen.calls = 0  # type: ignore[attr-defined]
+
+    with patch.object(service, "_checksum", return_value=expected_hash), \
+         patch.object(urllib.request, "urlopen", side_effect=flaky_urlopen) as mock_urlopen, \
+         patch("time.sleep") as mock_sleep, \
+         patch.dict(sys.modules, {"gigaam": fake_gigaam}):
+
+        service.ensure_download("220m", lambda s, f: None)
+
+    assert target.exists()
+    assert target.read_bytes() == fake_data
+    assert mock_urlopen.call_count == 2
+    mock_sleep.assert_called_once()
+
+    # Зеркала чередуются: первая попытка — CDN GigaAM, вторая — наш сервер
+    first_url = str(mock_urlopen.call_args_list[0].args[0].full_url)
+    second_url = str(mock_urlopen.call_args_list[1].args[0].full_url)
+    assert first_url.startswith("https://cdn.chatwm.opensmodel.sberdevices.ru/GigaAM/")
+    assert "/models/desktop/" in second_url

@@ -90,7 +90,7 @@ npm run tauri build
 
 - **Desktop CI:** `.github/workflows/release.yml` — триггер push тега `v*` или ручной. Платформы: `macos-14` + `windows-latest` параллельно → `.dmg` + `.exe` в GitHub Releases
 - **Landing:** `.github/workflows/pages.yml` авто-деплой при пуше в `landing/`. Сервер: `/var/www/qaztriber/index.html`. Зеркало: `https://nnurlan1991.github.io/qaztriber2.0/`. Ссылки на репо — `QazTriber` (исправлено в v1.3.10)
-- **Models:** `multilingual_ctc.ckpt`, `multilingual_large_ctc.ckpt`, `manifest.json` на `https://qaztribber.aidi-lab.kz/models/desktop/`. Range requests включены
+- **Models:** скачивание с родного CDN GigaAM `https://cdn.chatwm.opensmodel.sberdevices.ru/GigaAM` (основной, быстрый), fallback — `https://qaztribber.aidi-lab.kz/models/desktop/` (файлы идентичны, md5 сверяются). Зеркала чередуются при повторах, до 5 попыток с докачкой. VPS-канал ~10-15 Мбит — не для массовой отдачи
 
 ## Server Access
 

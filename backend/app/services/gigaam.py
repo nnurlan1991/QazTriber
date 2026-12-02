@@ -10,6 +10,7 @@ import socket
 import ssl
 import threading
 import time
+import urllib.error
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
@@ -22,7 +23,14 @@ logger = logging.getLogger(__name__)
 from .audio import ffmpeg_executable, merge_chunk_texts, split_wav, split_wav_arrays
 from .cpu_tuning import apply_torch_threads, batch_size as cpu_batch_size
 
-MODEL_DOWNLOAD_BASE = "https://qaztribber.aidi-lab.kz/models/desktop"
+# Источники моделей в порядке приоритета: родной CDN GigaAM (быстрый),
+# наш сервер — fallback. Файлы идентичны, md5-хэши сверяются после скачивания.
+MODEL_DOWNLOAD_BASES = (
+    "https://cdn.chatwm.opensmodel.sberdevices.ru/GigaAM",
+    "https://qaztribber.aidi-lab.kz/models/desktop",
+)
+_DOWNLOAD_ATTEMPTS = 5
+_RETRY_PAUSE_SECONDS = 3.0
 
 
 @dataclass(frozen=True)
@@ -389,12 +397,96 @@ class GigaAMService:
         report: Callable[[str, float], None],
         cancelled: Callable[[], bool] | None,
     ) -> None:
-        """Скачивает один файл модели с прогрессом, докачкой и атомарной заменой."""
+        """Скачивает один файл модели: зеркала, повторы с докачкой, атомарная замена."""
         if target.exists():
             target.unlink()
         temporary = target.with_name(target.name + ".part")
-        url = f"{MODEL_DOWNLOAD_BASE}/{name}"
 
+        last_error: Exception | None = None
+        for attempt in range(1, _DOWNLOAD_ATTEMPTS + 1):
+            base = MODEL_DOWNLOAD_BASES[(attempt - 1) % len(MODEL_DOWNLOAD_BASES)]
+            try:
+                self._download_attempt(
+                    temporary,
+                    f"{base}/{name}",
+                    target,
+                    name,
+                    expected_hash,
+                    parameters,
+                    report,
+                    cancelled,
+                )
+                break  # успех
+            except InterruptedError:
+                raise
+            except RuntimeError:
+                # контрольная сумма и пр. — повторы не помогут
+                raise
+            except (urllib.error.URLError, TimeoutError, ConnectionError) as error:
+                last_error = error
+                logger.warning(
+                    "Download of %s failed (attempt %d/%d via %s): %s",
+                    name,
+                    attempt,
+                    _DOWNLOAD_ATTEMPTS,
+                    base,
+                    error,
+                )
+                if attempt < _DOWNLOAD_ATTEMPTS:
+                    report(
+                        f"Соединение прервано ({name}). Повтор {attempt + 1}/{_DOWNLOAD_ATTEMPTS}…",
+                        0.0,
+                    )
+                    if cancelled and cancelled():
+                        raise InterruptedError("Загрузка отменена пользователем") from error
+                    time.sleep(_RETRY_PAUSE_SECONDS)
+            except Exception as error:
+                logger.error(
+                    "Download failed for %s: %s. Partial file preserved at %s",
+                    name,
+                    error,
+                    temporary,
+                )
+                raise RuntimeError(
+                    f"Не удалось скачать {parameters} ({name}): {error}"
+                ) from error
+        else:
+            # Все попытки исчерпаны — последняя ошибка уходит в UI
+            assert last_error is not None
+            if isinstance(last_error, socket.timeout):
+                logger.error(
+                    "Download timeout for %s: %s. Partial file preserved at %s",
+                    name,
+                    last_error,
+                    temporary,
+                )
+                raise RuntimeError(
+                    f"Таймаут загрузки {parameters} ({name}): {last_error}"
+                ) from last_error
+            logger.error(
+                "Download failed for %s: %s. Partial file preserved at %s",
+                name,
+                last_error,
+                temporary,
+            )
+            raise RuntimeError(
+                f"Не удалось скачать {parameters} ({name}): {last_error}"
+            ) from last_error
+
+        report(f"Файл {name} сохранён на диске.", 1.0)
+
+    def _download_attempt(
+        self,
+        temporary: Path,
+        url: str,
+        target: Path,
+        name: str,
+        expected_hash: str | None,
+        parameters: str,
+        report: Callable[[str, float], None],
+        cancelled: Callable[[], bool] | None,
+    ) -> None:
+        """Одна попытка скачивания с докачкой (.part); сетевые ошибки — наверх для повтора."""
         # Check for existing partial file for resume
         existing_size = 0
         if temporary.is_file():
@@ -415,123 +507,95 @@ class GigaAMService:
         else:
             report(f"Подключение к серверу для загрузки {parameters} ({name})…", 0.0)
 
+        # Build request with Range header if resuming
+        headers: dict[str, str] = {}
+        mode = "wb"
+        if existing_size > 0:
+            headers["Range"] = f"bytes={existing_size}-"
+            mode = "ab"
+
+        request = urllib.request.Request(url, headers=headers)
+
+        # CA-бандл certifi: в замороженных сборках (PyInstaller) у urllib нет
+        # системного CA-стора → CERTIFICATE_VERIFY_FAILED на любом HTTPS
+        ssl_context: ssl.SSLContext | None = None
         try:
-            # Build request with Range header if resuming
-            headers: dict[str, str] = {}
-            mode = "wb"
-            if existing_size > 0:
-                headers["Range"] = f"bytes={existing_size}-"
-                mode = "ab"
+            import certifi
 
-            request = urllib.request.Request(url, headers=headers)
+            ssl_context = ssl.create_default_context(cafile=certifi.where())
+        except ImportError:
+            pass
 
-            # CA-бандл certifi: в замороженных сборках (PyInstaller) у urllib нет
-            # системного CA-стора → CERTIFICATE_VERIFY_FAILED на любом HTTPS
-            ssl_context: ssl.SSLContext | None = None
-            try:
-                import certifi
+        with urllib.request.urlopen(
+            request, timeout=60, context=ssl_context
+        ) as response:
+            status_code = response.getcode()
 
-                ssl_context = ssl.create_default_context(cafile=certifi.where())
-            except ImportError:
-                pass
+            # Check if server supports Range
+            if existing_size > 0 and status_code == 200:
+                # Server doesn't support Range — start fresh
+                logger.info(
+                    "Server doesn't support Range for %s, starting fresh download",
+                    name,
+                )
+                existing_size = 0
+                mode = "wb"
+                report(
+                    "Сервер не поддерживает возобновление. Начинаем загрузку заново…",
+                    0.0,
+                )
+            elif existing_size > 0 and status_code == 206:
+                logger.info(
+                    "Server supports Range, resuming %s from byte %d",
+                    name,
+                    existing_size,
+                )
 
-            with urllib.request.urlopen(
-                request, timeout=30, context=ssl_context
-            ) as response:
-                status_code = response.getcode()
+            # Determine total size
+            content_length = int(response.headers.get("Content-Length", "0"))
+            content_range = response.headers.get("Content-Range", "")
 
-                # Check if server supports Range
-                if existing_size > 0 and status_code == 200:
-                    # Server doesn't support Range — start fresh
-                    logger.info(
-                        "Server doesn't support Range for %s, starting fresh download",
-                        name,
-                    )
-                    existing_size = 0
-                    mode = "wb"
-                    report(
-                        "Сервер не поддерживает возобновление. Начинаем загрузку заново…",
-                        0.0,
-                    )
-                elif existing_size > 0 and status_code == 206:
-                    logger.info(
-                        "Server supports Range, resuming %s from byte %d",
-                        name,
-                        existing_size,
-                    )
+            if content_range and "/" in content_range:
+                # Format: "bytes start-end/total"
+                total = int(content_range.split("/")[1])
+            elif existing_size > 0 and status_code == 206:
+                total = existing_size + content_length
+            else:
+                total = content_length
 
-                # Determine total size
-                content_length = int(response.headers.get("Content-Length", "0"))
-                content_range = response.headers.get("Content-Range", "")
+            received = existing_size
 
-                if content_range and "/" in content_range:
-                    # Format: "bytes start-end/total"
-                    total = int(content_range.split("/")[1])
-                elif existing_size > 0 and status_code == 206:
-                    total = existing_size + content_length
-                else:
-                    total = content_length
+            with temporary.open(mode) as output:
+                while chunk := response.read(1024 * 1024):
+                    if cancelled and cancelled():
+                        logger.info(
+                            "Download of %s cancelled by user",
+                            name,
+                        )
+                        raise InterruptedError("Загрузка отменена пользователем")
+                    output.write(chunk)
+                    received += len(chunk)
+                    if total:
+                        fraction = min(received / total, 0.99)
+                        report(
+                            f"Скачивание {parameters}: {name} — "
+                            f"{self._format_bytes(received)} / {self._format_bytes(total)}",
+                            fraction,
+                        )
+                    else:
+                        report(
+                            f"Скачивание {parameters}: {name} — {self._format_bytes(received)}",
+                            0.0,
+                        )
 
-                received = existing_size
+        if expected_hash is not None:
+            report(f"Проверка файла {name}…", 0.995)
+            if self._checksum(temporary) != expected_hash:
+                temporary.unlink(missing_ok=True)  # Corrupted — delete
+                raise RuntimeError("контрольная сумма не совпала; файл не сохранён")
 
-                with temporary.open(mode) as output:
-                    while chunk := response.read(1024 * 1024):
-                        if cancelled and cancelled():
-                            logger.info(
-                                "Download of %s cancelled by user",
-                                name,
-                            )
-                            raise InterruptedError("Загрузка отменена пользователем")
-                        output.write(chunk)
-                        received += len(chunk)
-                        if total:
-                            fraction = min(received / total, 0.99)
-                            report(
-                                f"Скачивание {parameters}: {name} — "
-                                f"{self._format_bytes(received)} / {self._format_bytes(total)}",
-                                fraction,
-                            )
-                        else:
-                            report(
-                                f"Скачивание {parameters}: {name} — {self._format_bytes(received)}",
-                                0.0,
-                            )
-
-            if expected_hash is not None:
-                report(f"Проверка файла {name}…", 0.995)
-                if self._checksum(temporary) != expected_hash:
-                    temporary.unlink(missing_ok=True)  # Corrupted — delete
-                    raise RuntimeError("контрольная сумма не совпала; файл не сохранён")
-
-            os.replace(temporary, target)
-            logger.info("Download of %s completed successfully", name)
-
-        except InterruptedError:
-            raise
-        except socket.timeout as error:
-            logger.error(
-                "Download timeout for %s: %s. Partial file preserved at %s",
-                name,
-                error,
-                temporary,
-            )
-            raise RuntimeError(
-                f"Таймаут загрузки {parameters} ({name}): {error}"
-            ) from error
-        except Exception as error:
-            if "контрольная сумма" in str(error):
-                raise  # Checksum failure already handled above
-            logger.error(
-                "Download failed for %s: %s. Partial file preserved at %s",
-                name,
-                error,
-                temporary,
-            )
-            raise RuntimeError(
-                f"Не удалось скачать {parameters} ({name}): {error}"
-            ) from error
-
-        report(f"Файл {name} сохранён на диске.", 1.0)
+        os.replace(temporary, target)
+        logger.info("Download of %s completed successfully", name)
 
     def ensure_download(
         self,
