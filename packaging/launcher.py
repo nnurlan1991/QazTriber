@@ -40,7 +40,8 @@ def main() -> None:
     if len(sys.argv) > 1 and sys.argv[1] == "transcribe":
         from backend.app.cli import main as cli_main
 
-        raise SystemExit(cli_main(sys.argv[2:]))
+        # cli.main ждёт полный argv вместе с 'transcribe' (сабпарсер)
+        raise SystemExit(cli_main(sys.argv[1:]))
     # Логирование настроено в backend.app.main lifespan через init_logging()
     # (RotatingFileHandler в sidecar.log). Uvicorn-конфиг отключён, чтобы
     # избежать дублирования обработчиков.

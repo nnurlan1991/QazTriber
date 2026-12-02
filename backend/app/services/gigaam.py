@@ -7,6 +7,7 @@ import logging
 import os
 import shutil
 import socket
+import ssl
 import threading
 import time
 import urllib.request
@@ -424,7 +425,19 @@ class GigaAMService:
 
             request = urllib.request.Request(url, headers=headers)
 
-            with urllib.request.urlopen(request, timeout=30) as response:
+            # CA-бандл certifi: в замороженных сборках (PyInstaller) у urllib нет
+            # системного CA-стора → CERTIFICATE_VERIFY_FAILED на любом HTTPS
+            ssl_context: ssl.SSLContext | None = None
+            try:
+                import certifi
+
+                ssl_context = ssl.create_default_context(cafile=certifi.where())
+            except ImportError:
+                pass
+
+            with urllib.request.urlopen(
+                request, timeout=30, context=ssl_context
+            ) as response:
                 status_code = response.getcode()
 
                 # Check if server supports Range
