@@ -100,6 +100,19 @@ export async function deleteUser(uid: string): Promise<void> {
   }
 }
 
+/**
+ * Самоудаление аккаунта владельцем: сначала Firebase Auth, затем Firestore.
+ * Если Auth уже удалён, документ всё равно очищается.
+ */
+export async function deleteOwnAccount(uid: string): Promise<void> {
+  try {
+    await getAdminAuth().deleteUser(uid);
+  } catch (e) {
+    if ((e as { code?: string }).code !== "auth/user-not-found") throw e;
+  }
+  await getDb().collection(USERS_COLLECTION).doc(uid).delete();
+}
+
 export interface Stats {
   total: number;
   pending: number;

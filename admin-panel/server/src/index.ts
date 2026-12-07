@@ -25,6 +25,7 @@ import { statsRouter } from "./routes/stats.js";
 import { authRouter } from "./routes/auth.js";
 import { googleAuthRouter } from "./routes/google-auth.js";
 import { whitelistRouter } from "./routes/whitelist.js";
+import { accountRouter } from "./routes/account.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -93,6 +94,8 @@ app.use(["/api/auth/google", "/admin/api/auth/google"], (req: Request, res: Resp
   next();
 }, googleAuthRouter);
 app.use(["/api/auth", "/admin/api/auth"], authRouter);
+// Самоудаление аккаунта: публичный маршрут, но доступ только с Firebase ID token владельца.
+app.use(["/api/account", "/admin/api/account"], accountRouter);
 
 // --- Protected API: require valid admin session ---
 function requireAdmin(req: Request, res: Response, next: NextFunction) {
